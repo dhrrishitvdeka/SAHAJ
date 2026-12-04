@@ -133,3 +133,10 @@ npx.cmd playwright test
 
 The Python suite checks noisy-box TTC against known closing time, optical flow, gaze calibration and dwell, projective accuracy, directional lane clustering, PET filtering and deduplication, area occupancy, Tier 3 publication, capture playback controls and API contracts. Physical webcam orientation, audible speaker placement and the accuracy of a surveyed site calibration require checks with the intended equipment and footage.
 
+## License and contributions
+
+SAHAJ's original source code is licensed under the GNU Affero General Public License, version 3 only (SPDX identifier `AGPL-3.0-only`). The full terms are in [LICENSE](LICENSE).
+
+Dependencies, downloaded model weights, external map tiles and contributor-supplied footage retain their respective terms. Check the model provider's terms before redistributing weights. The clip directory accepts locally supplied recordings. The project license grants no rights to those recordings. See [Ultralytics licensing](https://www.ultralytics.com/license) and [OpenStreetMap attribution](https://www.openstreetmap.org/copyright).
+
+For patches and bug reports, read [Contributing](CONTRIBUTING.md). For sensitive findings, follow the [security policy](SECURITY.md).
