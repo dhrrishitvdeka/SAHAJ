@@ -1,0 +1,256 @@
+import { useEffect, useRef, useState } from "react";
+import { StereoAlert } from "../audio/stereoAlert";
+import { useWebSocket } from "../hooks/useWebSocket";
+import { api, errorMessage } from "../api";
+import { Controls, Feed, Heading } from "./Controls";
+import type { Engine1Frame, Gaze, Hazard } from "../types/sahaj";
+
+function polar(deg: number, r: number) {
+  const a = (deg * Math.PI) / 180;
+  return [180 + r * Math.sin(a), 150 - r * Math.cos(a)];
+}
+function wedge(angle: number, half: number, r: number) {
+  return (
+    "M180 150 L" +
+    polar(angle - half, r).join(" ") +
+    " A" +
+    r +
+    " " +
+    r +
+    " 0 0 1 " +
+    polar(angle + half, r).join(" ") +
+    " Z"
+  );
+}
+function Radar({ gaze, tracks }: { gaze?: Gaze; tracks: Hazard[] }) {
+  const angle = gaze?.fused_gaze_deg;
+  return (
+    <svg
+      viewBox="0 0 360 175"
+      role="img"
+      aria-label="Top-down gaze cone and hazard bearings"
+    >
+      {[-75, -50, -25, 0, 25, 50, 75].map((a) => (
+        <line
+          key={a}
+          x1="180"
+          y1="150"
+          x2={polar(a, 133)[0]}
+          y2={polar(a, 133)[1]}
+          stroke="#2b4054"
+        />
+      ))}
+      {[40, 80, 122].map((r) => (
+        <path
+          key={r}
+          d={
+            "M" +
+            polar(-80, r).join(" ") +
+            " A" +
+            r +
+            " " +
+            r +
+            " 0 0 1 " +
+            polar(80, r).join(" ")
+          }
+          fill="none"
+          stroke="#385369"
+        />
+      ))}
+      {angle != null && (
+        <path
+          d={wedge(angle, gaze!.adaptive_cone_deg, 122)}
+          fill="#00e5a32b"
+          stroke="#00e5a3"
+        />
+      )}
+      {tracks
+        .filter((v) => v.ttc_sec != null && v.ttc_sec <= 2.8)
+        .map((v) => (
+          <path
+            key={v.track_id}
+            d={wedge(v.azimuth_deg, 3, 95)}
+            fill={v.state === "HARD_FLOOR_OVERRIDE" ? "#FF3B5C" : "#FF8A00"}
+          >
+            <title>
+              {v.cls} #{v.track_id} · {v.ttc_sec?.toFixed(2)} s
+            </title>
+          </path>
+        ))}
+      <circle cx="180" cy="150" r="5" fill="#dbe6f4" />
+      {["Left", "Ahead", "Right"].map((s, i) => (
+        <text
+          key={s}
+          x={[43, 180, 317][i]}
+          y={[157, 15, 157][i]}
+          textAnchor="middle"
+          fill="#9aaec2"
+          fontSize="10"
+        >
+          {s}
+        </text>
+      ))}
+    </svg>
+  );
+}
+
+export function Stage1GazeGate() {
+  const audio = useRef(new StereoAlert()),
+    last = useRef(-1);
+  const [enabled, enable] = useState(false),
+    [error, setError] = useState(""),
+    [pan, setPan] = useState(0);
+  const { data, connection } = useWebSocket<Engine1Frame>(
+    "/ws/engine1",
+    (frame) => {
+      for (const cmd of [...(frame.audio_cmd ?? [])].sort(
+        (a, b) => Number(b.urgent) - Number(a.urgent),
+      )) {
+        if (cmd.event_id <= last.current) continue;
+        if (enabled && audio.current.play(cmd)) setPan(cmd.pan);
+      }
+      last.current = Math.max(
+        last.current,
+        ...(frame.audio_cmd ?? []).map((c) => c.event_id),
+      );
+    },
+  );
+  useEffect(() => {
+    if (connection !== "online") last.current = -1;
+  }, [connection]);
+  useEffect(
+    () => () => {
+      void audio.current.close();
+    },
+    [],
+  );
+  const action = async (cal: boolean) => {
+    try {
+      if (cal) await api("/api/engine1/calibrate", {});
+      else {
+        await audio.current.enable();
+        enable(true);
+      }
+      setError("");
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
+  const tracks = data?.tracks ?? [],
+    gaze = data?.gaze;
+  return (
+    <>
+      <Heading
+        title="Driver attention"
+        subtitle="Road hazards, cabin gaze and directional alerts"
+        connection={connection}
+      />
+      <Controls engine="engine1" frame={data}>
+        <button onClick={() => action(true)}>
+          {gaze?.calibrating ? "Calibrating…" : "Zero-center calibrate (1s)"}
+        </button>
+        <button
+          className="accent"
+          disabled={enabled}
+          onClick={() => action(false)}
+        >
+          {enabled ? "Stereo audio enabled" : "Enable stereo audio"}
+        </button>
+      </Controls>
+      {(error || data?.error) && <p role="alert">{error || data?.error}</p>}
+      <section className="split">
+        <article>
+          <h2>
+            Dashcam <small>{data?.status ?? "Offline"}</small>
+          </h2>
+          <Feed
+            url="/api/engine1/road_feed"
+            label="Annotated dashcam"
+            waiting="Select a road clip to start tracking."
+          />
+          <h3>
+            Tracked road users <small>{tracks.length}</small>
+          </h3>
+          <div className="scroll">
+            <table>
+              <thead>
+                <tr>
+                  {["Track", "Bearing", "TTC", "Attention"].map((v) => (
+                    <th key={v}>{v}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {tracks.map((v) => (
+                  <tr key={v.track_id}>
+                    <td>
+                      {v.cls} #{v.track_id}
+                    </td>
+                    <td>{v.azimuth_deg.toFixed(0)}°</td>
+                    <td>{v.ttc_sec?.toFixed(2) ?? "—"}</td>
+                    <td className={v.state}>
+                      {v.state.replaceAll("_", " ").toLowerCase()}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {!tracks.length && <p className="empty">No tracked road users.</p>}
+        </article>
+        <article>
+          <h2>
+            Cabin{" "}
+            <small>
+              {gaze?.fallback_mode.replaceAll("_", " ").toLowerCase() ??
+                "Waiting"}
+            </small>
+          </h2>
+          <Feed
+            url="/api/engine1/cabin_feed"
+            label="Live mirrored cabin camera"
+            waiting="Waiting for webcam 0…"
+          />
+          <h3>
+            Attention radar <small>Driver reference</small>
+          </h3>
+          <Radar gaze={gaze} tracks={tracks} />
+          <div className="legend">
+            <span className="green">● Gaze cone</span>
+            <span className="orange">▲ Hazard</span>
+            <span>
+              PERCLOS{" "}
+              {gaze && gaze.fallback_mode !== "NO_FACE_FAILSAFE"
+                ? Math.round(gaze.perclos_30s * 100) + "%"
+                : "—"}
+            </span>
+          </div>
+        </article>
+      </section>
+      <section className="metrics">
+        <div>
+          <span>Suppressed alerts</span>
+          <strong>{data?.suppressed_silent_count ?? "—"}</strong>
+        </div>
+        <div>
+          <span>Silence ratio</span>
+          <strong>
+            {data?.silence_ratio != null
+              ? (data.silence_ratio * 100).toFixed(0) + "%"
+              : "—"}
+          </strong>
+        </div>
+        <div>
+          <span>Last stereo pan</span>
+          <div className="pan">
+            L{" "}
+            <b>
+              <i style={{ left: (pan + 1) * 50 + "%" }} />
+            </b>{" "}
+            R
+          </div>
+        </div>
+      </section>
+    </>
+  );
+}

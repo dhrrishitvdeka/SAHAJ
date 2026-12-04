@@ -1,0 +1,175 @@
+import { useEffect, useRef, useState } from "react";
+import { api, errorMessage } from "../api";
+import type { PlaybackRequest, StreamStatus } from "../types/sahaj";
+
+const DEFAULT_CLIPS: Record<string, string> = {
+  engine1: "clip1_gaze_hazards.mp4",
+  engine2: "clip2_defensive_brake.mp4",
+  engine3: "clip4_junction_a.mp4",
+};
+
+export function Controls({
+  engine,
+  frame,
+  children,
+}: {
+  engine: string;
+  frame: StreamStatus | null;
+  children?: React.ReactNode;
+}) {
+  const [clips, setClips] = useState<string[]>([]),
+    [error, setError] = useState(""),
+    [pending, busy] = useState(false),
+    autoSelected = useRef(false);
+  useEffect(() => {
+    let active = true;
+    const refresh = () =>
+      api<{ clips: string[] }>("/api/clips")
+        .then((r) => {
+          if (active) setClips(r.clips);
+        })
+        .catch((e) => {
+          if (active) setError(errorMessage(e));
+        });
+    refresh();
+    const id = setInterval(refresh, 5000);
+    return () => {
+      active = false;
+      clearInterval(id);
+    };
+  }, []);
+  useEffect(() => {
+    const defClip = DEFAULT_CLIPS[engine];
+    if (
+      autoSelected.current ||
+      !defClip ||
+      !clips.includes(defClip) ||
+      frame?.clip ||
+      frame?.status !== "idle"
+    ) {
+      return;
+    }
+    autoSelected.current = true;
+    api("/api/" + engine + "/playback", { clip: defClip, playing: true }).catch(
+      (e) => setError(errorMessage(e)),
+    );
+  }, [engine, clips, frame?.clip, frame?.status]);
+  const change = async (body: PlaybackRequest) => {
+    busy(true);
+    try {
+      await api("/api/" + engine + "/playback", body);
+      setError("");
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      busy(false);
+    }
+  };
+  return (
+    <>
+      <div className="controls">
+        <label>
+          Video clip
+          <select
+            value={frame?.clip ?? ""}
+            disabled={pending}
+            onChange={(e) => change({ clip: e.target.value, playing: true })}
+          >
+            <option value="" disabled>
+              {clips.length ? "Select a clip" : "No clips available"}
+            </option>
+            {clips.map((c) => (
+              <option key={c} value={c}>
+                {engine === "engine2" && c === "clip2_defensive_brake.mp4"
+                  ? "Defensive evasion"
+                  : engine === "engine2" && c === "clip3_avoidable_risk.mp4"
+                    ? "Avoidable risk"
+                    : c}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          disabled={pending || !frame?.clip}
+          onClick={() =>
+            change({ clip: frame?.clip ?? undefined, playing: !frame?.playing })
+          }
+        >
+          {frame?.playing ? "Ⅱ  Pause" : "▷  Play"}
+        </button>
+        {Boolean(frame?.duration_sec) && (
+          <label className="seek">
+            Seek (s)
+            <input
+              aria-label="Seek to second"
+              type="range"
+              min="0"
+              max={frame!.duration_sec}
+              step=".1"
+              value={frame?.position_sec ?? 0}
+              onChange={(e) => change({ seek_sec: Number(e.target.value) })}
+            />
+          </label>
+        )}
+        {children}
+      </div>
+      {error && <p role="alert">{error}</p>}
+    </>
+  );
+}
+
+export function Heading({
+  title,
+  subtitle,
+  connection,
+}: {
+  title: string;
+  subtitle: string;
+  connection: string;
+}) {
+  return (
+    <div className="heading">
+      <div>
+        <h1>{title}</h1>
+        <p>{subtitle}</p>
+      </div>
+      <span className={"connection " + connection}>
+        <i />
+        {connection === "online"
+          ? "Bus connected"
+          : connection === "connecting"
+            ? "Connecting"
+            : "Bus offline"}
+      </span>
+    </div>
+  );
+}
+
+export function Feed({
+  url,
+  label,
+  waiting,
+  children,
+  aspect,
+}: {
+  url: string;
+  label: string;
+  waiting: string;
+  children?: React.ReactNode;
+  aspect?: number;
+}) {
+  return (
+    <div className="feed" style={{ aspectRatio: aspect || 16 / 9 }}>
+      <div className="feedEmpty">
+        <span className="cross">⌖</span>
+        {waiting}
+      </div>
+      <img
+        style={{ objectFit: aspect ? "fill" : "contain" }}
+        src={url}
+        alt={label}
+      />
+      {children}
+    </div>
+  );
+}

@@ -1,0 +1,249 @@
+import { useEffect, useRef, useState } from "react";
+import { api, errorMessage } from "../api";
+import { useWebSocket } from "../hooks/useWebSocket";
+import { Controls, Feed, Heading } from "./Controls";
+import { BevRadar, colors } from "./BevRadar";
+import type { Engine3Frame, JunctionResponse, Point } from "../types/sahaj";
+
+export function Stage3IcccBev() {
+  const { data, connection } = useWebSocket<Engine3Frame>("/ws/engine3");
+  const [info, setInfo] = useState<JunctionResponse | null>(null),
+    [error, setError] = useState(""),
+    [editing, edit] = useState(false);
+  const [points, setPoints] = useState<Point[]>([]),
+    [busy, setBusy] = useState(false);
+  const drag = useRef<number | null>(null);
+  const refresh = async () => {
+    const result = await api<JunctionResponse>("/api/engine3/config");
+    setInfo(result);
+    setPoints(result.config.image_points);
+    setError("");
+  };
+  useEffect(() => {
+    refresh().catch((e) => setError(errorMessage(e)));
+  }, [connection]);
+  async function apply() {
+    if (!info) return;
+    setBusy(true);
+    try {
+      await api("/api/engine3/homography", {
+        junction: info.junction,
+        image_points: points,
+      });
+      await refresh();
+      edit(false);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const config = info?.config,
+    w = config?.image_size[0] ?? 1280,
+    h = config?.image_size[1] ?? 720;
+  return (
+    <>
+      <Heading
+        title="Junction radar"
+        subtitle="Tilted CCTV to metric bird’s-eye view"
+        connection={connection}
+      />
+      <Controls engine="engine3" frame={data}>
+        {info && (
+          <label>
+            Junction
+            <select
+              value={info.junction}
+              onChange={async (e) => {
+                try {
+                  await api("/api/engine3/playback", {
+                    junction: e.target.value,
+                    playing: true,
+                  });
+                  await refresh();
+                } catch (ex) {
+                  setError(errorMessage(ex));
+                }
+              }}
+            >
+              {info.junctions.map((k) => (
+                <option key={k}>{k}</option>
+              ))}
+            </select>
+          </label>
+        )}
+      </Controls>
+      {(error || data?.error) && <p role="alert">{error || data?.error}</p>}
+      <section className="split equal">
+        <article>
+          <h2>
+            Junction CCTV <small>{data?.status ?? "Offline"}</small>
+          </h2>
+          <Feed
+            url="/api/engine3/cctv_feed"
+            label="Tilted junction CCTV"
+            aspect={w / h}
+            waiting="Select a junction clip to start projection."
+          >
+            {editing && (
+              <svg
+                className="anchors"
+                viewBox={"0 0 " + w + " " + h}
+                onPointerMove={(e) => {
+                  if (drag.current === null) return;
+                  const r = e.currentTarget.getBoundingClientRect(),
+                    p: Point = [
+                      Math.max(
+                        0,
+                        Math.min(w, ((e.clientX - r.left) * w) / r.width),
+                      ),
+                      Math.max(
+                        0,
+                        Math.min(h, ((e.clientY - r.top) * h) / r.height),
+                      ),
+                    ];
+                  setPoints(points.map((v, i) => (i === drag.current ? p : v)));
+                }}
+                onPointerUp={() => (drag.current = null)}
+                onPointerCancel={() => (drag.current = null)}
+              >
+                <polygon
+                  points={points.map((v) => v.join(",")).join(" ")}
+                  fill="#00e5a31f"
+                  stroke="#00e5a3"
+                  strokeWidth="3"
+                />
+                {points.map(([x, y], i) => (
+                  <g
+                    key={i}
+                    onPointerDown={(e) => {
+                      drag.current = i;
+                      e.currentTarget.ownerSVGElement!.setPointerCapture(
+                        e.pointerId,
+                      );
+                    }}
+                  >
+                    <circle cx={x} cy={y} r={w * 0.019} fill="#00e5a3" />
+                    <text
+                      x={x}
+                      y={y}
+                      dy=".35em"
+                      textAnchor="middle"
+                      fontSize={w * 0.021}
+                    >
+                      {i + 1}
+                    </text>
+                  </g>
+                ))}
+              </svg>
+            )}
+          </Feed>
+          <div className="sectionfoot">
+            <button
+              disabled={!info || busy}
+              aria-pressed={editing}
+              onClick={() => {
+                setPoints(config?.image_points ?? []);
+                edit(!editing);
+              }}
+            >
+              {editing ? "Cancel editing" : "Edit four anchors"}
+            </button>
+            {editing && (
+              <button className="accent" disabled={busy} onClick={apply}>
+                Apply homography
+              </button>
+            )}
+          </div>
+          {editing && (
+            <div className="coordinates">
+              {points.map((p, i) => (
+                <label key={i}>
+                  Anchor {i + 1}
+                  {p.map((n, j) => (
+                    <input
+                      type="number"
+                      aria-label={"Anchor " + (i + 1) + " " + (j ? "v" : "u")}
+                      key={j}
+                      value={Math.round(n)}
+                      onChange={(e) =>
+                        setPoints(
+                          points.map((pt, k) =>
+                            k !== i
+                              ? pt
+                              : j
+                                ? [pt[0], +e.target.value]
+                                : [+e.target.value, pt[1]],
+                          ),
+                        )
+                      }
+                    />
+                  ))}
+                </label>
+              ))}
+            </div>
+          )}
+        </article>
+        <article>
+          <h2>
+            Metric BEV <small>{data?.tracks?.length ?? 0} tracks</small>
+          </h2>
+          {config && <BevRadar frame={data} config={config} />}
+          <div className="legend">
+            {Object.entries(colors).map(([key, color]) => (
+              <span key={key} style={{ color }}>
+                ▪ {key.replace("_", " ")}
+              </span>
+            ))}
+          </div>
+        </article>
+      </section>
+      <h2 className="outside">Phase pressure</h2>
+      <div className="pressure">
+        {data?.phases?.map((p) => (
+          <article key={p.phase_id}>
+            <h3>
+              {p.phase_id}
+              <small className={p.spillback_active ? "orange" : ""}>
+                {p.spillback_active ? "Spillback" : "Exit clear"}
+              </small>
+            </h3>
+            {(
+              [
+                ["Upstream", p.upstream_occ],
+                ["Downstream", p.downstream_occ],
+                ["Pressure", p.pressure],
+              ] as const
+            ).map(([s, n]) => (
+              <div className="barrow" key={s}>
+                <span>{s}</span>
+                <meter aria-label={s} min="0" max="1" value={n} />
+                <b>{Math.round(n * 100)}%</b>
+              </div>
+            ))}
+            <p>{p.advisory}</p>
+          </article>
+        )) ?? (
+          <p className="empty">
+            Start a clip to measure approach and exit occupancy.
+          </p>
+        )}
+      </div>
+      <h2 className="outside">
+        Recent near misses <small>PET &lt; 1.5 s</small>
+      </h2>
+      {data?.pet_events?.length ? (
+        <ul>
+          {data.pet_events.map((e) => (
+            <li key={e.timestamp + "-" + e.track_ids.join("-")}>
+              {e.classes.join(" × ")} · {e.pet_sec.toFixed(2)} s ·{" "}
+              {e.delta_psi_deg.toFixed(0)}°
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="empty">No qualifying crossings in the current window.</p>
+      )}
+    </>
+  );
+}
