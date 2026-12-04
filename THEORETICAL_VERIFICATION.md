@@ -12,11 +12,11 @@ Work from this brief alone if necessary. If the project is attached, use the sou
 
 For a rigid object with fixed orientation, constant focal length and closing depth Z, image scale s = √(box width × box height) is proportional to 1/Z. Differentiating s = k/Z gives ṡ = −kŻ/Z² and s/ṡ = −Z/Ż, in seconds. Constant closing velocity makes this the remaining time to the camera-depth plane. A collision also requires the object's future path to intersect the ego vehicle.
 
-The implementation fits a slope to inverse scale over at most 0.65 s, converts that slope to a scale derivative and applies a 0.25 measurement gain to predicted scale and derivative. The normal path requires four positive filtered derivatives above 0.5 px/s, a baseline of at least 0.45 s, an absolute bearing at most 42°, and optical-flow confirmation. The flow check fits a partial affine transform to tracked image features and requires fitted scale above 1.001 with at least four inliers and 60% support. When flow is inconclusive, an emergency path requires the same bearing and growth checks, at least 0.2 s of measurements, inverse-scale regression R² ≥ 0.90 and both raw-fit and filtered TTC below 0.9 s. Measured non-expansion vetoes this path. Returned TTC is clipped to 0.2–10 s. Bearing is atan2(cx − W/2, fx), with fx = W/[2 tan(FOV/2)].
+The implementation fits a slope to inverse scale over at most 0.65 s, converts that slope to a scale derivative and applies a 0.25 measurement gain to predicted scale and derivative. The normal path requires four positive filtered derivatives above 0.5 px/s, a baseline of at least 0.45 s, an absolute bearing at most 42°, and optical-flow confirmation. Before calling goodFeaturesToTrack, the flow check crops the previous bounding box inward by 15% on each side. It fits a partial affine transform to tracked image features and requires fitted scale above 1.001 with at least four inliers and 60% support. When flow is inconclusive, an emergency path requires the same bearing and growth checks, at least 0.2 s of measurements, inverse-scale regression R² ≥ 0.90 and both raw-fit and filtered TTC below 0.9 s. Measured non-expansion vetoes this path. Returned TTC is clipped to 0.2–10 s. Bearing is atan2(cx − W/2, fx), with fx = W/[2 tan(FOV/2)].
 
 **Calculate.** For W = 1280 px and FOV = 100°, fx ≈ 537 px. A box centered at x = 320 px is about 30.8° left. For s(t) = 800/(4 − t) px, at t = 2 s the scale is 400 px, the derivative is 200 px/s and the ideal TTC is 2 s. Explain whether a camera zoom toward a stationary scene can satisfy both the scale and flow checks. Trace what happens to the gate if a genuinely approaching object has too little texture for optical flow.
 
-Source — `backend/engine1_gaze/road_tracker.py`, `ScaleTTC.update` and `flow_expands`.
+Source locations: `backend/engine1_gaze/road_tracker.py`, `ScaleTTC.update` and `flow_expands`.
 
 ## 2. Gaze evidence can suppress an alert under a precise temporal rule
 
@@ -30,17 +30,17 @@ At TTC = 0.90 s the normal gate still applies. At 0.70 s the hard-floor state wi
 
 **Interpretation.** Evaluate the claim that these decisions demonstrate “causal suppression.” Identify what the state machine establishes about the cause of a software decision, and what evidence would establish that the driver consciously recognized the hazard or benefited from silence.
 
-Sources — `backend/engine1_gaze/gaze_estimator.py`, `causal_gate.py` and `service.py`.
+Source locations: `backend/engine1_gaze/gaze_estimator.py`, `causal_gate.py` and `service.py`.
 
 ## 3. Four correspondences support metric projection on one road plane
 
-The input is four matched corners in reference-image pixels and surveyed ground coordinates in meters. Both point sets are centered and scaled to mean radius √2. If A and B normalize source and destination respectively, the recovered image-to-ground matrix is H = B⁻¹ Hnormalized A. Projection divides the first two homogeneous coordinates by the third. Only the bounding box's bottom-center pixel is projected. Track speed is displacement divided by elapsed clip time over up to five observations. A displacement of at least 0.1 m updates heading.
+The input is four matched corners in reference-image pixels and surveyed ground coordinates in meters. Both point sets are centered and scaled to mean radius √2. If A and B normalize source and destination respectively, the recovered image-to-ground matrix is H = B⁻¹ Hnormalized A. Projection divides the first two homogeneous coordinates by the third. Only the bounding box's bottom-center pixel is projected. Track speed is displacement divided by elapsed clip time over up to five observations. Heading updates after at least 0.5 m of displacement between smoothed positions. The position EMA weights the new observation by 0.35 and the previous estimate by 0.65.
 
 **Calculate.** Take H with rows (0.1, 0, 0), (0, −0.1, 20), (0, 0, 1). Box (80, 40, 120, 150) maps to (10, 5) m. Using its center would give (10, 10.5) m. A subsequent displacement of (3, 4) m over 0.5 s yields 10 m/s at 53.13° from metric +X. Trace the sign change when drawing this heading on a canvas whose y-axis points down.
 
 **Challenge.** A homography has eight degrees of freedom up to scale. Explain why four nondegenerate pairs can fit a misplaced anchor with negligible training residual, even when the solver requests RANSAC. Specify an independent ground-distance measurement that could falsify the calibration. Consider a cropped video, an occluded tire contact point and a road surface on a different plane. The supplied junction geometry is illustrative.
 
-Sources — `backend/engine3_iccc/homography.py`, `service.py`, `data/configs/junctions.json` and `frontend/src/components/BevRadar.tsx`.
+Source locations: `backend/engine3_iccc/homography.py`, `service.py`, `data/configs/junctions.json` and `frontend/src/components/BevRadar.tsx`.
 
 ## 4. Trajectory clustering estimates recurring travel corridors
 
@@ -48,7 +48,7 @@ Paths at least 8 m long are resampled to 15 equal arc-length positions. The pair
 
 **Calculate.** Use three 12 m eastbound straight paths at lateral offsets −0.2, 0 and +0.2 m. Replicate them 4 m north and add a westbound copy of the first group. Explain why this fixture yields three clusters and why the first half-width is about 0.663 m. Is the matrix asymmetric, or does direction enter through point ordering and the heading filter? Then add intermediate tracks spaced within ε between the eastbound groups. Decide whether density connectivity can merge them even though their original centers remain 4 m apart. Consider two observations of the same lane starting at different longitudinal positions.
 
-Source — `backend/engine3_iccc/virtual_lanes.py`, `resample` and `cluster_lanes`.
+Source locations: `backend/engine3_iccc/virtual_lanes.py`, `resample` and `cluster_lanes`.
 
 ## 5. PET detects a sampled, cell-based conflict
 
@@ -64,7 +64,7 @@ Post-encroachment time (PET) is estimated from successive occupancy of the same 
 
 **Challenge.** At 15 m/s and 10 processed frames/s, a contact point moves 1.5 m between observations. Calculate entry and exit times for a crossing that occurs entirely between samples, then consider a curved path that violates the linear interpolation assumption. Conversely, show how a temporary occlusion can register an exit while the vehicle still occupies the cell. Explain the consequences of using contact points for PET while drawing full vehicle rectangles on the radar. When the same clip loops, track state and that clip’s junction hotspots reset. Check whether other clips and friction tokens survive the reset.
 
-Sources — `backend/engine3_iccc/pet_engine.py`, `service.py` and `backend/tier3_loop/world_state.py`.
+Source locations: `backend/engine3_iccc/pet_engine.py`, `service.py` and `backend/tier3_loop/world_state.py`.
 
 ## 6. Footprint-area pressure and spillback answer different questions
 
@@ -72,7 +72,7 @@ Each zone counts the full nominal area of each vehicle whose contact point lies 
 
 **Calculate.** A nominal 4.0 × 1.7 m car contributes 6.8 m². In an 8 m² exit polygon it yields occupancy 0.85. With upstream occupancy 0.60, pressure is zero and spillback is active. With upstream occupancy 0.95, the raw difference is 0.10 and effective pressure is zero. Check the threshold again at downstream occupancy exactly 0.75. Explain the jump when a vehicle centroid proxy crosses the polygon boundary by a centimeter. Evaluate which additional assumptions a claim of signal-network throughput optimality would require. The prototype emits advisories.
 
-Source — `backend/engine3_iccc/max_pressure.py`, `occupancy` and `pressures`.
+Source locations: `backend/engine3_iccc/max_pressure.py`, `occupancy` and `pressures`.
 
 ## 7. Delivery, audio and the state bus
 
@@ -82,15 +82,15 @@ The audio command pans the ping by clamp(bearing/30°, −1, +1). Bearings withi
 
 Tier 3 protects revisions and append operations with one lock and returns a copied snapshot. Each event family retains up to 500 entries in process memory. The 500-byte friction-token limit applies to the raw canonical UTF-8 JSON bytes transmitted. Explain what a slow consumer can recover after 501 hotspot writes, and whether a process restart preserves earlier observations. Geographic hotspots require geographic anchors.
 
-Sources — `backend/video_source.py`, `backend/runtime.py`, `backend/main.py`, `backend/tier3_loop/world_state.py` and `frontend/src/audio/stereoAlert.ts`.
+Source locations: `backend/video_source.py`, `backend/runtime.py`, `backend/main.py`, `backend/tier3_loop/world_state.py` and `frontend/src/audio/stereoAlert.ts`.
 
 ## Existing evidence and requested verdict
 
-### Phase 2 integration rerun on 4 December 2026
+### Freeze verification on 5 December 2026
 
-The seven claims above describe Phase 1. Engine 2 and Leaflet routing have since been implemented. The full suite recorded **34 passing pytest cases** in 8.50 s, including all 24 Phase 1 cases, and **three passing Edge tests** in 24.8 s. The TypeScript/Vite production build passed. Edge played the H.264 evidence, verified the receipt, checked the standalone token body against its HTTP content length and observed a second open map update. A separate test modified one MP4 byte and observed verification fail.
+The seven claims above describe Phase 1. Engine 2 and Leaflet routing have since been implemented. The freeze suite recorded **49 passing pytest cases** and **4 passing Edge tests**. Ruff passed on the Python sources. The TypeScript/Vite production build passed. Edge played the H.264 evidence, verified the receipt, checked the standalone token body against its HTTP content length and observed a second open map update. A separate test modified one MP4 byte and observed verification fail.
 
-A single synthetic friction event produced a 134-byte token in a direct routing check. The fastest path had an estimated 23.69 minutes and stress 19.3. Zen took 27.42 minutes with stress 5.5 and avoided that marker. These figures describe the bundled graph and demo weights. Live provider request formats and error paths were exercised with test transports. Paid API latency, accuracy on the pending Indian recordings and actual insurance discounts remain unverified.
+A single synthetic friction event produced a 134-byte token in a direct routing check. The fastest path had an estimated 23.69 minutes and stress 19.3. Zen took 27.42 minutes with stress 5.5 and avoided that marker. These figures describe the bundled graph and demo weights. Live provider request formats and error paths were exercised with test transports. Paid API latency, generalization beyond the four demo recordings and actual insurance discounts remain unverified.
 
 ### Post-patch rerun on 4 December 2026
 
@@ -99,7 +99,7 @@ A single synthetic friction event produced a 134-byte token in a direct routing 
 | Backend, from the project root | `.venv/Scripts/python.exe -m pytest tests/ -q` | 24 passed in 2.78 s. Starlette emitted one deprecation warning about the test client's use of httpx. |
 | Headless Microsoft Edge, from `frontend/` | `npx.cmd playwright test` | 2 passed in 15.4 s. The audio test checked the left and right PCM channels for the ping and spoken cue. The console test exercised real inference, playback and calibration using temporary video inputs. |
 
-At the time of this rerun, `data/clips/` contained only `.gitkeep`. Verification with the four real-world clips and a Stage 1 listening check through wired stereo headphones remain pending.
+At the time of this rerun, `data/clips/` contained only `.gitkeep`. The later freeze run used the four real recordings. A physical headphone listening check remains unverified.
 
 ### Initial build evidence
 
@@ -115,3 +115,9 @@ An urgent cue can interrupt another urgent cue only with a strictly lower valid 
 A prerecorded road clip supplies no paired cabin gaze. Without sustained positive lead evidence or paired live distraction, a tailgating accusation is withheld. Receipts distinguish original streaming samples from replayed visual motion estimates. Re-review within three seconds of an original credited event on the same recording returns a duplicate reference without another credit or token.
 
 Conflict publication follows B's observed exit. The time gap remains B entry minus A exit, and both visits require observed crossings. Independently verified ground scale and acquisition timing are required for physical speed and verified PET labels. Other observations use playback seconds and simulated route pressure. Disjoint zones assign a shared boundary to one zone in deterministic order.
+
+## Brake-review evidence limits
+
+At manual trigger times of 6.5, 7.0 and 7.5 s on clip 2, the 25-degree animal-presence rule returned defensive evasion using observations in the preceding two seconds. The cow was last detected at 7.267 s in the final window. Presence alone can award 15 points even with a zero braking proxy. The reward is a demonstration score and cannot establish that braking was necessary.
+
+A sparse waveform buffer with samples at 0 and 2.5 s can label the final half-second as original despite containing only one sample in that interval. Receipt verification checks the stored bytes. Independent checks of sampling coverage and causal attribution are still required. Duplicate defensive reviews emit no further token, although the token panel currently describes that empty state as coaching.

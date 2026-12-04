@@ -244,7 +244,11 @@ export function Stage2Fairness() {
                 </p>
               </div>
             ) : (
-              <p className="empty">Coaching events only update the ledger.</p>
+              <p className="empty">
+                {event.verdict.verdict === "INSUFFICIENT_EVIDENCE"
+                  ? "Abstained events emit no friction token and apply zero score change."
+                  : "Coaching events only update the ledger."}
+              </p>
             )}
           </article>
         </section>

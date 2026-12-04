@@ -83,7 +83,7 @@ export function Controls({
                 {engine === "engine2" && c === "clip2_defensive_brake.mp4"
                   ? "Defensive evasion"
                   : engine === "engine2" && c === "clip3_avoidable_risk.mp4"
-                    ? "Avoidable risk"
+                    ? "Open highway brake (abstention)"
                     : c}
               </option>
             ))}

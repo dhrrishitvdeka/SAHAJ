@@ -2,12 +2,28 @@
 
 Spatial-Attention & Hazard-Aware Joint Vision is a local Windows prototype for the Maruti Suzuki Innovation Ideathon at IIT Bombay i-HACK 2026. Engine 1 pairs road hazards with cabin gaze. Engine 2 locks evidence around a brake event, reviews the approach and publishes a coaching or reward entry. Engine 3 projects junction tracks onto a metric ground plane. The live map uses road-friction tokens and junction near misses to compare routes from IIT Bombay to BKC.
 
+## About
+
+The console runs FastAPI, OpenCV, YOLO11n, ByteTrack and MediaPipe locally. A React dashboard displays the video evidence and a Leaflet route comparison. Model downloads, a webcam for cabin gaze and locally supplied clips are required for the full demo.
+
+| Stage | Recording in `data/clips/` | What to inspect |
+| --- | --- | --- |
+| Driver attention | `clip1_gaze_hazards.mp4` | Compare hazard bearing, gaze dwell and stereo cue timing. |
+| Brake review | `clip2_defensive_brake.mp4`, `clip3_avoidable_risk.mp4` | Trigger manually at 7.0 s or 11.5 s to inspect the contact sheet and verify the receipt. |
+| Junction radar | `clip4_junction_a.mp4` | Open a promoted crossing to compare the two source frames. |
+| Zen map | Shared event bus | Observe the effect of a token or junction conflict on route stress. |
+
+## Verification snapshot
+
+The freeze run passed 49 Python tests, four headless Edge tests, the Vite build and Ruff. On the real dashcam clip, two of five annotated hazard windows had target matches. Both brake recordings stayed below the automatic trigger threshold. On the junction recording, the diagnostic found three virtual lanes and promoted 60 crossing candidates in 39 playback seconds. These counts describe one recording and its example calibration.
+
+Run `.\.venv\Scripts\python.exe scripts/diagnose_real_clips.py` from the project root after installing the models and supplying the four recordings. Read the per-window results even when the command exits successfully. The [verification brief](THEORETICAL_VERIFICATION.md) documents the assumptions and known evidence limits.
+
 ## Windows setup
 
 Use 64-bit Python 3.11 and Node.js 22.12+ with npm. The commands below start in the project directory. Python 3.11 is the tested target for the pinned MediaPipe wheel. On systems using a different Python launcher, substitute the path to a Python 3.11 executable in the first command. The environment can run inference on CPU.
 
 ```powershell
-Set-Location C:\Users\dhrri\Desktop\Work\sahaj
 py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe scripts/download_models.py
@@ -22,14 +38,13 @@ The downloader verifies both model archives against SHA-256 digests and replaces
 Start FastAPI in one PowerShell terminal.
 
 ```powershell
-Set-Location C:\Users\dhrri\Desktop\Work\sahaj
 .\.venv\Scripts\uvicorn.exe backend.main:app --reload
 ```
 
-Start Vite in a second terminal and open the local URL it prints (normally http://localhost:5173).
+Start Vite from the repository root in a second terminal and open the local URL it prints (normally http://localhost:5173).
 
 ```powershell
-Set-Location C:\Users\dhrri\Desktop\Work\sahaj\frontend
+Set-Location .\frontend
 npm.cmd run dev
 ```
 
@@ -62,7 +77,7 @@ Four correspondences determine a homography exactly. Hartley normalization impro
 
 ### Causal fairness demo
 
-Open **Causal fairness** and select **Defensive evasion** or **Avoidable risk** once the corresponding MP4 appears. The selector refreshes the clip inventory every five seconds. The two names identify the presenter’s recordings. Event classification uses frames and telemetry independently of the filename. Presenter webcam observations are excluded from recorded-driver scoring.
+Open **Causal fairness** and select **Defensive evasion** or **Open highway brake (abstention)** once the corresponding MP4 appears. The selector refreshes the clip inventory every five seconds. The two names identify the presenter’s recordings. Event classification uses frames and telemetry independently of the filename. Presenter webcam observations are excluded from recorded-driver scoring.
 
 Normal playback keeps at most 90 timestamped 640 × 360 BGR frames in RAM (about 59.3 MiB of frame pixels). The waveform combines upward pitch flow in the upper band with a decrease in radial road-plane expansion. It is a dimensionless visual brake proxy. A threshold crossing at or above 0.40 can trigger a review, with a four-second clip-time cooldown. **Trigger harsh brake** uses the selected playback timestamp, including while paused.
 
@@ -112,7 +127,7 @@ Each qualifying PET event is appended once per pair per five seconds to `WorldSt
 The Windows browser test launches its own Vite and FastAPI instances on ports 15173 and 18745 and opens headless Microsoft Edge. It creates temporary videos from images packaged with Ultralytics and uses those videos as road and cabin input. It exercises the real weights, MJPEG streams, WebSockets, audio unlock, calibration, pause, metric display and anchor editor. It checks the narrow viewport for overflow. The test needs the downloaded models and the project-local Python environment.
 
 ```powershell
-Set-Location C:\Users\dhrri\Desktop\Work\sahaj\frontend
+Set-Location .\frontend
 npx.cmd playwright test
 ```
 

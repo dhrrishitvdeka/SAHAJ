@@ -176,7 +176,7 @@ class Engine2:
                 if (
                     tr["cls"] in {"cow", "dog"}
                     and s.ts >= t - 2
-                    and abs(a) <= 42
+                    and abs(a) <= 25
                     and box_h >= 0.12 * frame_h
                 ):
                     tid = tr["track_id"]
