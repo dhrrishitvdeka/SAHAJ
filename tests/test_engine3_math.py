@@ -1,0 +1,108 @@
+import numpy as np
+import pytest
+
+from backend.engine3_iccc.homography import contact, homography, project
+from backend.engine3_iccc.max_pressure import pressures
+from backend.engine3_iccc.pet_engine import PETEngine, cell_crossings
+from backend.engine3_iccc.virtual_lanes import cluster_lanes
+
+
+def test_contact_projection():
+    src = [(120, 50), (460, 70), (600, 420), (10, 380)]
+    known = np.array([[0.08, 0.004, -10], [0.001, -0.05, 25], [0.0003, 0.001, 1]])
+    dest = [project(known, p) for p in src]
+    h = homography(src, dest)
+    for box in [(85, 70, 155, 210), (301, 81, 399, 265)]:
+        pt = ((box[0] + box[2]) / 2, box[3])
+        assert (
+            np.linalg.norm(np.array(project(h, contact(box))) - project(known, pt))
+            < 0.05
+        )
+    with pytest.raises(ValueError):
+        homography(src[:3] + [src[2]], dest)
+
+
+def test_directed_lane_separation():
+    paths = []
+    for base, reverse in [(0, False), (4, False), (0, True)]:
+        for jitter in [-0.2, 0, 0.2]:
+            x = np.linspace(0, 12, 20)
+            path = np.column_stack((x, np.full_like(x, base + jitter)))
+            paths.append(path[::-1] if reverse else path)
+    lanes = cluster_lanes(paths)
+    assert len(lanes) == 3
+    summary = {
+        (round(l["points"][7][1]), l["points"][0][0] < l["points"][-1][0])
+        for l in lanes
+    }
+    assert summary == {(0, True), (4, True), (0, False)}
+    for lane in lanes:
+        assert len(lane["points"]) == 15
+        assert lane["half_width_m"] == pytest.approx(0.5 + np.std([-0.2, 0, 0.2]))
+
+
+def agent(i, x, heading, cls="car"):
+    return {"track_id": i, "cls": cls, "x_m": x, "y_m": 0.5, "heading_deg": heading}
+
+
+@pytest.mark.parametrize(
+    "heading,gap,cls,expected",
+    [
+        (5, 0.8, "car", 0),
+        (70, 1.1, "car", 1),
+        (3, 1.2, "bicycle", 1),
+        (0, 1.2, "person", 1),
+        (90, 1.5, "car", 0),
+        (90, 0.02, "car", 0),
+        (25, 0.8, "car", 0),
+    ],
+)
+def test_pet(heading, gap, cls, expected):
+    p = PETEngine()
+    p.update([agent(1, 0.1, 0)], 0)
+    p.update([agent(1, 1.0, 0)], 0.2)
+    events = p.update([agent(2, 0.2, heading, cls)], 0.2 + gap)
+    assert len(events) == expected
+    if expected:
+        assert events[0]["pet_sec"] == pytest.approx(gap)
+        assert not p.update([agent(2, 1.3, heading, cls)], 0.3 + gap)
+
+
+def test_spillback_area_weighted_pressure():
+    config = {
+        "approaches": {"a": [(0, 0), (8, 0), (8, 1), (0, 1)]},
+        "exits": {"e": [(10, 0), (18, 0), (18, 1), (10, 1)]},
+        "phases": [{"id": "north", "upstream": "a", "downstream": "e"}],
+    }
+    car = {
+        "x_m": 12.0,
+        "y_m": 0.5,
+        "cls": "car",
+        "footprint_l_m": 4.0,
+        "footprint_w_m": 1.7,
+    }
+    phase = pressures(config, [car])[0]
+    loaded = pressures(
+        config, [car, car | {"x_m": 2.0, "footprint_l_m": 7.6, "footprint_w_m": 1.0}]
+    )[0]
+    assert loaded["upstream_occ"] == pytest.approx(0.95)
+    assert loaded["downstream_occ"] == pytest.approx(0.85)
+    assert loaded["spillback_active"] and loaded["pressure"] == 0.0
+    assert phase["downstream_occ"] == pytest.approx(0.85)
+    assert phase["pressure"] == 0 and phase["spillback_active"]
+    assert pressures(config, [car | {"x_m": 2}])[0]["pressure"] == pytest.approx(0.85)
+
+
+def test_fast_tracks_cross_unsampled_pet_cell():
+    p = PETEngine()
+    p.update([agent(1, 0.75, 0)], 0)
+    p.update([agent(1, 2.25, 0)], 0.1)
+    p.update([agent(2, 1.5, 90) | {"y_m": -0.25}], 0.8)
+    (event,) = p.update([agent(2, 1.5, 90) | {"y_m": 1.25}], 0.9)
+    assert event["timestamp"] == pytest.approx(0.8 + 0.1 / 6)
+    assert event["pet_sec"] == pytest.approx(0.8 + 0.1 / 6 - 0.1 * 5 / 6)
+    assert (event["x_m"], event["y_m"]) == pytest.approx((1.5, 0))
+    assert list(cell_crossings((1.5, 1.5), (-0.5, -0.5))) == [
+        (0.25, (0, 0)),
+        (0.75, (-1, -1)),
+    ]
