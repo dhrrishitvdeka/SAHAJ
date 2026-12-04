@@ -120,7 +120,7 @@ class Engine2:
             )
         return eid
 
-    def facts(self, samples, buffer, t, *, automatic=False):
+    def facts(self, samples, buffer, t):
         if self.road is None:
             self.road = Engine1(self.models)
             self.road.tracker = Tracker(
@@ -191,13 +191,13 @@ class Engine2:
                     lead = min(lead or 10, tr["ttc_sec"])
                 last_angles[tr["track_id"]] = (s.ts, tr["cls"], a)
         measured = [s for s in buffer if t - 0.5 - 1e-6 <= s.ts <= t + 1e-6]
+        max_gap = 0.20
         original = (
-            measured
-            and buffer[0].ts <= max(0, t - 0.5) + 0.06
-            and t - measured[-1].ts <= 0.06
-            and all(b.ts - a.ts <= 0.20 for a, b in itertools.pairwise(measured))
+            len(measured) >= 2
+            and measured[0].ts - max(0, t - 0.5) <= max_gap
+            and t - measured[-1].ts <= max_gap
+            and all(0 < b.ts - a.ts <= max_gap for a, b in itertools.pairwise(measured))
         )
-        original = bool(measured) if automatic else bool(original)
         if original:
             peak = max(s.telemetry["g"] for s in measured)
         return {
@@ -219,7 +219,7 @@ class Engine2:
             samples = evidence_window(path, t, buffer)
             evidence = RingBuffer(samples)
             jpeg = contact_sheet(evidence.extract_keyframes(t))
-            facts = self.facts(samples, buffer, t, automatic=not manual)
+            facts = self.facts(samples, buffer, t)
             verdict = self.vlm.classify(jpeg, facts)
             telemetry = dict(
                 **facts,

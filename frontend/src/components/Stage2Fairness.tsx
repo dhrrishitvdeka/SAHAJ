@@ -245,7 +245,9 @@ export function Stage2Fairness() {
               </div>
             ) : (
               <p className="empty">
-                {event.verdict.verdict === "INSUFFICIENT_EVIDENCE"
+                {event.duplicate_of
+                  ? "This episode was already reviewed. No additional token or score change."
+                  : event.verdict.verdict === "INSUFFICIENT_EVIDENCE"
                   ? "Abstained events emit no friction token and apply zero score change."
                   : "Coaching events only update the ledger."}
               </p>

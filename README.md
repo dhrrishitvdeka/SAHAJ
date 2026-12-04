@@ -1,6 +1,6 @@
 # SAHAJ
 
-Spatial-Attention & Hazard-Aware Joint Vision is a local Windows prototype for the Maruti Suzuki Innovation Ideathon at IIT Bombay i-HACK 2026. Engine 1 pairs road hazards with cabin gaze. Engine 2 locks evidence around a brake event, reviews the approach and publishes a coaching or reward entry. Engine 3 projects junction tracks onto a metric ground plane. The live map uses road-friction tokens and junction near misses to compare routes from IIT Bombay to BKC.
+Spatial-Attention & Hazard-Aware Joint Vision is a Windows road safety prototype. Engine 1 pairs road hazards with cabin gaze. Engine 2 locks evidence around a brake event, reviews the approach and publishes a coaching or reward entry. Engine 3 projects junction tracks onto a metric ground plane. The live map uses road-friction tokens and junction near misses to compare routes from Powai to BKC.
 
 ## About
 
@@ -15,9 +15,9 @@ The console runs FastAPI, OpenCV, YOLO11n, ByteTrack and MediaPipe locally. A Re
 
 ## Verification snapshot
 
-The freeze run passed 49 Python tests, four headless Edge tests, the Vite build and Ruff. On the real dashcam clip, two of five annotated hazard windows had target matches. Both brake recordings stayed below the automatic trigger threshold. On the junction recording, the diagnostic found three virtual lanes and promoted 60 crossing candidates in 39 playback seconds. These counts describe one recording and its example calibration.
+The freeze run passed 54 Python tests, four headless Edge tests, the Vite build and Ruff. On the real dashcam clip, two of five annotated hazard windows had target matches. Both brake recordings stayed below the automatic trigger threshold. On the junction recording, the diagnostic found three virtual lanes and promoted 60 crossing candidates in 39 playback seconds. These counts describe one recording and its example calibration.
 
-Run `.\.venv\Scripts\python.exe scripts/diagnose_real_clips.py` from the project root after installing the models and supplying the four recordings. Read the per-window results even when the command exits successfully. The [verification brief](THEORETICAL_VERIFICATION.md) documents the assumptions and known evidence limits.
+Run `.\.venv\Scripts\python.exe scripts/diagnose_real_clips.py` from the project root after installing the models and supplying the four recordings. Read the per-window results even when the command exits successfully.
 
 ## Windows setup
 
@@ -81,9 +81,9 @@ Open **Causal fairness** and select **Defensive evasion** or **Open highway brak
 
 Normal playback keeps at most 90 timestamped 640 × 360 BGR frames in RAM (about 59.3 MiB of frame pixels). The waveform combines upward pitch flow in the upper band with a decrease in radial road-plane expansion. It is a dimensionless visual brake proxy. A threshold crossing at or above 0.40 can trigger a review, with a four-second clip-time cooldown. **Trigger harsh brake** uses the selected playback timestamp, including while paused.
 
-For a trigger at T, the worker builds 90 output frames at 30 fps starting at T−2.5 s. It uses buffered frames and reads missing frames, including post-roll, from the same recording. At a clip boundary the nearest available frame is held. The JPEG headers show source timestamps. Event-only tracking measures lead TTC and lateral entry on that recording. The receipt records trigger provenance and the peak proxy over the final half-second. Missing waveform history is reconstructed with detector warm-up. The inspector uses the exact JPEG submitted for review.
+For a trigger at T, the worker builds 90 output frames at 30 fps starting at T−2.5 s. It uses buffered frames and reads missing frames, including post-roll, from the same recording. At a clip boundary the nearest available frame is held. The JPEG headers show source timestamps. Event-only tracking measures lead TTC and lateral entry on that recording. The receipt records trigger provenance and the peak proxy over the final half-second. Original waveform coverage requires at least two samples within the final half-second, with endpoint and adjacent gaps no larger than 0.20 s. Incomplete coverage triggers reconstruction with detector warm-up. The inspector uses the exact JPEG submitted for review.
 
-Without credentials the verdict uses deterministic telemetry rules and the change in the size of a dark road-region component across panels. These are obstacle hypotheses. Insufficient evidence yields a neutral review with zero fault and zero score adjustment. For live review, configure either provider in the backend environment, or copy `.env.example` to a private `.env` and launch:
+Without credentials the verdict uses deterministic telemetry rules and the change in the size of a dark road-region component across panels. A defensive reward also requires a visual brake proxy of at least 0.020. This threshold retained the animal observations at 6.5, 7.0 and 7.5 seconds in the demo recording and rejected the stationary control. It does not establish physical deceleration or prove why the driver braked. Insufficient evidence yields a neutral review with zero fault and zero score adjustment. For live review, configure either provider in the backend environment, or copy `.env.example` to a private `.env` and launch:
 
 ```powershell
 .\.venv\Scripts\uvicorn.exe backend.main:app --reload --env-file .env
@@ -95,7 +95,7 @@ Evidence is stored under `runtime/disputes/`. The locker uses H.264 with an MP4V
 
 ### Zen map and reward ledger
 
-Open **Zen map & PHYD** in another tab before triggering a brake or playing a junction clip. The map subscribes to the shared bus. Defensive events add a field-validated H3 resolution-9 token and a reward together. Coaching events update only the ledger. The standalone token endpoint serves the exact counted UTF-8 bytes. Replay and seek on Engine 3 clear only that junction/clip’s PET history. **Reset demo** clears the bus and score for a new round and preserves locked evidence files.
+Open **Zen map & PHYD** in another tab before triggering a brake or playing a junction clip. The map subscribes to the shared bus. Defensive events add a field-validated H3 resolution-9 token and a reward together. Coaching events update only the ledger. A duplicate review links to the original event and awards no additional token or score change. The standalone token endpoint serves the exact counted UTF-8 bytes. Replay and seek on Engine 3 clear only that junction/clip’s PET history. **Reset demo** clears the bus and score for a new round and preserves locked evidence files.
 
 The bundled graph contains 13 waypoints and 14 directed road segments. Geometry and base durations come from OSRM driving routes using OpenStreetMap. Baseline stress and the weight of 0.8 minutes per stress unit are demo parameters. Hazards within 100 m of a segment add 12 stress units for a friction token or 16 for a junction with one promoted conflict. Additional conflicts add four per junction up to a total penalty of 28. Dijkstra minimizes ETA for the fastest route and ETA plus weighted stress for Zen. The UI caps reported stress at 100. Hazards remain active while retained in the in-memory demo bus. The offline map keeps the bundled vectors and pins when CARTO tiles are unavailable. [OSRM route API](https://project-osrm.org/docs/v5.24.0/api/#route-service) · [OpenStreetMap attribution and ODbL](https://www.openstreetmap.org/copyright)
 

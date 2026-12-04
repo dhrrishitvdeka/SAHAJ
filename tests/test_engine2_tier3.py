@@ -311,6 +311,9 @@ def test_receipt_original_waveform(tmp_path):
         (False, True, "optical_flow_auto"),
         (True, True, "manual_live"),
         (True, False, "manual_reconstructed"),
+        (True, "sparse", "manual_reconstructed"),
+        (True, "continuous", "manual_live"),
+        (True, "gap", "manual_reconstructed"),
     ],
 )
 def test_signed_trigger_provenance(tmp_path, manual, buffered, provenance):
@@ -337,13 +340,63 @@ def test_signed_trigger_provenance(tmp_path, manual, buffered, provenance):
         else []
     )
     try:
-        engine._process("sample", path, 3.0, buf, manual, 0)
+        trigger = 3.0
+        if isinstance(buffered, str):
+            trigger = 2.5
+            if buffered == "continuous":
+                buf = buf[60:76]
+            elif buffered == "gap":
+                buf = [buf[60], buf[75]]
+            else:
+                buf = [buf[0], buf[75]]
+        engine._process("sample", path, trigger, buf, manual, 0)
         assert engine.problem is None
         telemetry = engine.latest["telemetry"]
         assert telemetry["trigger_provenance"] == provenance
         assert telemetry["gaze_on_road_pct_last_2s"] is None
         assert engine.locker.verify("sample")["valid"]
-        if buffered:
+        assert telemetry["original_waveform"] == (
+            buffered is True or buffered == "continuous"
+        )
+        if buffered is True:
             assert telemetry["peak_decel_g"] == 0.90
+    finally:
+        engine.close()
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_stationary_animal_review_emits_no_token(tmp_path, monkeypatch, live):
+    from unittest.mock import AsyncMock
+
+    from backend.engine2_fairness import service
+    from backend.engine2_fairness.causal_vlm import fallback
+
+    bus = WorldState()
+    engine = service.Engine2(tmp_path, tmp_path / "locked", bus, None)
+    gray = np.full((360, 640, 3), 127, np.uint8)
+    samples = [Sample(i / 30, gray, {}) for i in range(90)]
+    f = facts() | {
+        "peak_decel_g": 0.0,
+        "animal_present": True,
+        "animal_crossed": False,
+        "original_waveform": True,
+    }
+    monkeypatch.setattr(service, "evidence_window", lambda *args: samples)
+    monkeypatch.setattr(engine, "facts", lambda *args: f)
+    if live:
+        monkeypatch.setenv("OPENAI_API_KEY", "test")
+        monkeypatch.setattr(
+            engine.vlm, "_live", AsyncMock(return_value=fallback(sheet(), facts()))
+        )
+    path = tmp_path / "source"
+    path.write_bytes(b"gray")
+    try:
+        engine._process("sample", path, 2.5, samples, True, bus.generation)
+        assert engine.problem is None
+        v = engine.latest["verdict"]
+        assert v["verdict"] == "INSUFFICIENT_EVIDENCE"
+        assert v["defensive_skill_delta"] == v["driver_fault_score"] == 0
+        assert "animal" in v["evidence_summary"].lower()
+        assert bus.snapshot()["friction_tokens"] == []
     finally:
         engine.close()

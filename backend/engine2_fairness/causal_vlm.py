@@ -10,6 +10,8 @@ import httpx
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+MIN_BRAKE_RESPONSE_PROXY = 0.020
+
 Cause = Literal[
     "animal_present",
     "animal_intrusion",
@@ -81,14 +83,14 @@ def obstacle_fraction(jpeg):
     return ratios
 
 
-def abstain():
+def abstain(summary="The road observations do not establish a cause for this event."):
     return Decision(
         verdict="INSUFFICIENT_EVIDENCE",
         root_cause="unknown",
         driver_fault_score=0.0,
         defensive_skill_delta=0,
         confidence=0.0,
-        evidence_summary="The road observations do not establish a cause for this event.",
+        evidence_summary=summary,
         coaching_note="Review retained for context. No score adjustment.",
     )
 
@@ -101,14 +103,28 @@ def distracted(f):
     )
 
 
-def fallback(jpeg, f):
+def obstacle_observed(jpeg, f):
     areas = obstacle_fraction(jpeg)
     patch = areas[-1] > 0.045 and areas[-1] > areas[0] + 0.035
+    return bool(
+        f.get("animal_present") or f.get("new_lateral_track_entered_corridor") or patch
+    )
+
+
+def weak_response(f):
+    subject = "An animal" if f.get("animal_present") else "A possible obstacle"
+    return abstain(
+        f"{subject} was observed. The visual brake response was below the review threshold."
+    )
+
+
+def fallback(jpeg, f):
+    observed = obstacle_observed(jpeg, f)
+    if observed and not f.get("peak_decel_g", 0) >= MIN_BRAKE_RESPONSE_PROXY:
+        return weak_response(f)
     lateral = f["new_lateral_track_entered_corridor"]
     ttc = f["lead_vehicle_ttc_t_minus_2s"]
-    defensive = bool(lateral or patch or f.get("animal_present")) and (
-        ttc is None or ttc > 1.5
-    )
+    defensive = observed and (ttc is None or ttc > 1.5)
     if defensive:
         lat_cls = f.get("lateral_class")
         cause = (
@@ -244,16 +260,14 @@ class CausalVLM:
             ):
                 pass
         mode = "LIVE_VLM" if decision else "OFFLINE_FALLBACK"
-        if (
-            decision
-            and decision.verdict == "DEFENSIVE_EVASION"
-            and not (
-                facts.get("new_lateral_track_entered_corridor")
-                or facts.get("animal_present")
-            )
-        ):
-            areas = obstacle_fraction(jpeg)
-            if not (areas[-1] > 0.045 and areas[-1] > areas[0] + 0.035):
+        if decision:
+            observed = obstacle_observed(jpeg, facts)
+            if (
+                observed
+                and not facts.get("peak_decel_g", 0) >= MIN_BRAKE_RESPONSE_PROXY
+            ):
+                decision = weak_response(facts)
+            elif decision.verdict == "DEFENSIVE_EVASION" and not observed:
                 decision = abstain()
         decision = decision or fallback(jpeg, facts)
         if decision.verdict == "AVOIDABLE_RISK":
