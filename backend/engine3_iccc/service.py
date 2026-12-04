@@ -1,0 +1,138 @@
+from collections import OrderedDict, deque
+from concurrent.futures import ThreadPoolExecutor
+from math import atan2, degrees, hypot
+from time import monotonic
+
+import cv2
+import numpy as np
+
+from backend.tracking import Tracker
+
+from .homography import FOOTPRINTS, contact, homography, project
+from .max_pressure import pressures
+from .pet_engine import PETEngine
+from .virtual_lanes import cluster_lanes
+
+
+class Engine3:
+    def __init__(self, model_dir, config, on_pet):
+        self.model_dir, self.on_pet = model_dir, on_pet
+        self.tracker = None
+        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lanes")
+        self.future = None
+        self.configure(config)
+
+    def configure(self, config):
+        h = homography(config["image_points"], config["ground_points"])
+        geo = (
+            homography(config["image_points"], config["geo_points"])
+            if config.get("geo_points")
+            else None
+        )
+        self.config, self.h, self.geo = config, h, geo
+        self.metric_to_geo = geo @ np.linalg.inv(h) if geo is not None else None
+        xs = [p[0] for p in config["ground_points"]]
+        ys = [p[1] for p in config["ground_points"]]
+        self.roi_bounds = (min(xs) - 6.0, max(xs) + 8.0, min(ys) - 4.0, max(ys) + 6.0)
+        self.reset()
+
+    def reset(self):
+        if self.future:
+            self.future.cancel()
+        self.future = None
+        self.next_cluster = 0.0
+        self.paths, self.motion = OrderedDict(), {}
+        self.headings = {}
+        self.events = deque(maxlen=100)
+        self.pet = PETEngine()
+        self.lanes = []
+        if self.tracker:
+            self.tracker.reset()
+
+    def frame(self, frame, t):
+        if self.tracker is None:
+            self.tracker = Tracker(self.model_dir)
+        tracks, active = [], set()
+        display = frame.copy()
+        w, h = self.config["image_size"]
+        for idx, cls, box in self.tracker.detect(frame):
+            px, py = contact(box)
+            pixel = px * w / frame.shape[1], py * h / frame.shape[0]
+            try:
+                x, y = project(self.h, pixel)
+            except ValueError:
+                continue
+            min_x, max_x, min_y, max_y = self.roi_bounds
+            if not (min_x <= x <= max_x and min_y <= y <= max_y):
+                continue
+            active.add(idx)
+            history = self.motion.setdefault(idx, deque(maxlen=5))
+            history.append((x, y, t))
+            dx, dy, dt = x - history[0][0], y - history[0][1], t - history[0][2]
+            if hypot(dx, dy) >= 0.1:
+                self.headings[idx] = degrees(atan2(dy, dx))
+            heading = self.headings.get(idx, 0.0)
+            length, width = FOOTPRINTS[cls]
+            tracks.append(
+                {
+                    "track_id": idx,
+                    "cls": cls,
+                    "bbox": box,
+                    "x_m": x,
+                    "y_m": y,
+                    "heading_deg": heading,
+                    "speed_mps": hypot(dx, dy) / dt if dt > 0 else 0.0,
+                    "footprint_l_m": length,
+                    "footprint_w_m": width,
+                }
+            )
+            path = self.paths.setdefault(idx, deque(maxlen=400))
+            self.paths.move_to_end(idx)
+            if not path or hypot(x - path[-1][0], y - path[-1][1]) >= 0.25:
+                path.append((x, y))
+            a, b, c, d = map(int, box)
+            cv2.rectangle(display, (a, b), (c, d), (220, 180, 70), 1)
+            cv2.circle(display, (int(px), int(py)), 3, (163, 229, 0), -1)
+            cv2.putText(
+                display,
+                f"{cls} #{idx}",
+                (a, max(14, b - 3)),
+                0,
+                0.45,
+                (230, 235, 245),
+                1,
+            )
+        for idx in self.motion.keys() - active:
+            self.motion.pop(idx)
+            self.headings.pop(idx, None)
+        while len(self.paths) > max(200, len(active)):
+            self.paths.popitem(last=False)
+        if self.future and self.future.done():
+            self.lanes, self.future = self.future.result(), None
+        if self.future is None and monotonic() >= self.next_cluster:
+            paths = [list(p) for p in list(self.paths.values())[-200:]]
+            self.future = self.pool.submit(cluster_lanes, paths)
+            self.next_cluster = monotonic() + 2
+        observations = [
+            v | {"heading_known": v["track_id"] in self.headings} for v in tracks
+        ]
+        for event in self.pet.update(observations, t):
+            if self.metric_to_geo is not None:
+                event["lat"], event["lng"] = project(
+                    self.metric_to_geo, (event["x_m"], event["y_m"])
+                )
+            self.events.append(event)
+            self.on_pet(dict(event))
+        while self.events and t - self.events[0]["timestamp"] > 5.0:
+            self.events.popleft()
+        return display, {
+            "timestamp": t,
+            "tracks": tracks,
+            "lanes": self.lanes,
+            "pet_events": list(self.events),
+            "phases": pressures(self.config, tracks),
+            "junction": self.config,
+        }
+
+    def close(self):
+        self.pool.shutdown(wait=True, cancel_futures=True)
