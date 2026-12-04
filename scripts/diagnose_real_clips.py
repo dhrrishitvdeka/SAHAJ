@@ -1,15 +1,15 @@
-from collections import Counter, defaultdict
 import json
-from math import atan2, degrees, hypot, sqrt
-from pathlib import Path
 import sys
 import tempfile
+from collections import Counter, defaultdict
+from math import atan2, degrees, hypot, sqrt
+from pathlib import Path
 from time import time
 
 import cv2
 import numpy as np
-from sklearn.cluster import DBSCAN
 import torch
+from sklearn.cluster import DBSCAN
 
 torch.set_num_threads(4)
 cv2.setNumThreads(2)
@@ -59,14 +59,55 @@ def diagnose_engine1():
 
     episodes: dict[int, list[dict]] = defaultdict(list)
     window_obs: dict[str, list[dict]] = defaultdict(list)
-    windows = [
-        ("0.5-3.0s (Right bike)", 0.5, 3.0),
-        ("10.0-15.0s (Left scooter)", 10.0, 15.0),
-        ("14.0-17.5s (Right red car)", 14.0, 17.5),
-        ("18.0-21.5s (Right scooter)", 18.0, 21.5),
-        ("25.0-30.0s (Left goods vehicle)", 25.0, 30.0),
+    manifest = json.loads((clip_path.parent / "MANIFEST.json").read_text())
+    events = next(c for c in manifest["clips"] if c["filename"] == clip_path.name)[
+        "key_events"
     ]
-
+    windows = [(e["label"], e["start_s"], e["end_s"]) for e in events]
+    # Hand-marked visible target extents in a 400x225 preview of the source.
+    anchors = [
+        (
+            "motorcycle",
+            [
+                (0.5, (330, 71, 400, 180)),
+                (1.8, (265, 74, 302, 149)),
+                (3, (239, 75, 262, 128)),
+            ],
+        ),
+        (
+            "motorcycle",
+            [
+                (10, (131, 77, 157, 135)),
+                (13.5, (81, 78, 128, 159)),
+                (15, (0, 73, 76, 183)),
+            ],
+        ),
+        (
+            "car",
+            [
+                (14, (370, 120, 400, 180)),
+                (14.9, (296, 83, 400, 214)),
+                (17.5, (252, 80, 329, 138)),
+            ],
+        ),
+        (
+            "motorcycle",
+            [
+                (18, (358, 126, 400, 213)),
+                (19, (299, 82, 350, 167)),
+                (21.5, (256, 80, 278, 117)),
+            ],
+        ),
+        (
+            "truck",
+            [
+                (25, (203, 70, 226, 104)),
+                (28, (212, 64, 244, 111)),
+                (29.9, (223, 55, 267, 124)),
+            ],
+        ),
+    ]
+    off_path = []
     try:
         for _, t, frame in read_video_frames(clip_path):
             prev_gray = e1.previous
@@ -80,6 +121,7 @@ def diagnose_engine1():
                 scale = sqrt(max(1.0, x2 - x1) * max(1.0, y2 - y1))
                 exp = flow_expands(prev_gray, gray, prev_boxes.get(tid))
                 rec = {
+                    "bbox": tr["bbox"],
                     "t": t,
                     "track_id": tid,
                     "cls": tr["cls"],
@@ -91,6 +133,11 @@ def diagnose_engine1():
                 }
                 if ttc is not None and (ttc <= 2.8 or ttc < 0.9):
                     episodes[tid].append(rec)
+                    # At 23 s the white vehicle is beyond the left median.
+                    if abs(t - 23) <= 0.12 and match_box(
+                        rec["bbox"], (45, 88, 81, 113)
+                    ):
+                        off_path.append((round(t, 2), tid))
                 for label, ws, we in windows:
                     if ws <= t <= we:
                         window_obs[label].append(rec)
@@ -113,43 +160,40 @@ def diagnose_engine1():
         )
 
     print("\nMANIFEST Window Summary:")
-    for label, ws, we in windows:
-        rows = window_obs[label]
-        haz = [r for r in rows if r["ttc"] is not None and (r["ttc"] <= 2.8 or r["ttc"] < 0.9)]
-        if haz:
-            by_tid = defaultdict(list)
-            for r in haz:
-                by_tid[r["track_id"]].append(r)
-            parts = []
-            for tid, hrs in sorted(by_tid.items()):
-                parts.append(
-                    f"#{tid}({hrs[0]['cls']}, min_ttc={min(x['ttc'] for x in hrs):.2f}s, brg={np.mean([x['bearing'] for x in hrs]):+.1f}deg, n={len(hrs)})"
-                )
-            print(f"  [PASS] {label}: {len(haz)} hazard frames -> " + "; ".join(parts))
-        else:
-            by_tid = defaultdict(list)
-            for r in rows:
-                by_tid[r["track_id"]].append(r)
-            best_growth = 1.0
-            best_desc = "no detections"
-            for tid, trs in by_tid.items():
-                scales = [x["scale"] for x in trs]
-                if len(scales) >= 2:
-                    g = max(scales) / max(1e-6, min(scales))
-                    exp_true = sum(1 for x in trs if x["flow_expands"] is True)
-                    exp_false = sum(1 for x in trs if x["flow_expands"] is False)
-                    exp_none = sum(1 for x in trs if x["flow_expands"] is None)
-                    if g > best_growth:
-                        best_growth = g
-                        best_desc = (
-                            f"track #{tid} ({trs[0]['cls']}, brg={np.mean([x['bearing'] for x in trs]):+.1f}deg): "
-                            f"scale_ratio={g:.3f} (min={min(scales):.1f}, max={max(scales):.1f}), "
-                            f"flow_expands(T={exp_true}, F={exp_false}, None={exp_none})"
-                        )
-            print(f"  [MISS] {label}: 0 valid hazards | max raw box growth: {best_desc}")
+    for event, (label, ws, we), (cls, points) in zip(events, windows, anchors):
+        hits = []
+        sign = -1 if event["side"] == "left" else 1
+        for row in window_obs[label]:
+            if (
+                row["cls"] != cls
+                or row["bearing"] * sign <= 0
+                or row["ttc"] is None
+                or row["ttc"] > 2.8
+            ):
+                continue
+            box = [
+                np.interp(row["t"], [p[0] for p in points], [p[1][i] for p in points])
+                for i in range(4)
+            ]
+            if match_box(row["bbox"], box):
+                hits.append(row)
+        print(
+            f"[{'PASS' if hits else 'FAIL'}] {label}: {len(hits)} target-matched samples"
+        )
+    print("Off-path white car across divider near 23s:", off_path)
 
 
-def find_local_peaks(series: list[tuple[float, float]], min_sep_s: float = 0.35, top_k: int = 5):
+def match_box(full, anchor):
+    a, b, c, d = np.asarray(full) / 3.2
+    x, y, u, v = anchor
+    overlap = max(0, min(c, u) - max(a, x)) * max(0, min(d, v) - max(b, y))
+    union = (c - a) * (d - b) + (u - x) * (v - y) - overlap
+    return union > 0 and overlap / union >= 0.25
+
+
+def find_local_peaks(
+    series: list[tuple[float, float]], min_sep_s: float = 0.35, top_k: int = 5
+):
     sorted_pts = sorted(series, key=lambda x: x[1], reverse=True)
     peaks = []
     for t, val in sorted_pts:
@@ -162,7 +206,9 @@ def find_local_peaks(series: list[tuple[float, float]], min_sep_s: float = 0.35,
 
 def diagnose_engine2():
     print("\n" + "=" * 72)
-    print("B. ENGINE 2 DIAGNOSTIC (clip2_defensive_brake.mp4 & clip3_avoidable_risk.mp4)")
+    print(
+        "B. ENGINE 2 DIAGNOSTIC (clip2_defensive_brake.mp4 & clip3_avoidable_risk.mp4)"
+    )
     print("=" * 72)
     cache_dir = ROOT / ".cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -202,7 +248,9 @@ def diagnose_engine2():
                 buf_at_t = None
 
                 for _, t, frame in read_video_frames(path):
-                    val, fire = trig.update(frame, t)
+                    val, fire = trig.update(
+                        cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA), t
+                    )
                     rb.append(t, frame, {"g": val, "gaze_on_road": None})
                     series.append((t, val))
                     if fire:
@@ -259,7 +307,11 @@ def diagnose_engine2():
                     last_source_s=samples[-1].ts,
                 )
                 meta = locker.save(
-                    eid, [s.frame for s in samples], jpeg, telemetry, verdict.model_dump()
+                    eid,
+                    [s.frame for s in samples],
+                    jpeg,
+                    telemetry,
+                    verdict.model_dump(),
                 )
                 verify_res = locker.verify(eid)
 
@@ -270,12 +322,14 @@ def diagnose_engine2():
                     if verdict.verdict == "DEFENSIVE_EVASION"
                     else None
                 )
-                bus.complete_event(bus.generation, eid, meta["receipt_sha256"], verdict, tok)
+                bus.complete_event(
+                    bus.generation, eid, meta["receipt_sha256"], verdict, tok
+                )
                 after_routes = router.routes(bus.snapshot())
 
                 print(f"Saved contact sheet: {spec['sheet_out']} ({len(jpeg)} bytes)")
                 print(f"Engine2 facts @ t={t_trig:.1f}s: {json.dumps(facts)}")
-                print(f"Offline Fallback Verdict @ t={t_trig:.1f}s:")
+                print(f"Review verdict @ t={t_trig:.1f}s:")
                 print(verdict.model_dump_json(indent=2))
                 print(
                     f"DisputeLocker SHA-256 verify: valid={verify_res['valid']} sha={meta['receipt_sha256'][:16]}..."
@@ -317,7 +371,9 @@ def diagnose_engine3():
     print("C. ENGINE 3 DIAGNOSTIC (data/clips/clip4_junction_a.mp4)")
     print("=" * 72)
     clip_path = ROOT / "data/clips/clip4_junction_a.mp4"
-    temp_config = json.loads((ROOT / "data/configs/junctions.json").read_text())["junction_a"]
+    temp_config = json.loads((ROOT / "data/configs/junctions.json").read_text())[
+        "junction_a"
+    ]
 
     pet_log: list[dict] = []
     e3 = Engine3(ROOT / "models", temp_config, lambda ev: pet_log.append(ev))
@@ -327,7 +383,9 @@ def diagnose_engine3():
     moving_speeds: list[float] = []
     all_xs: list[float] = []
     all_ys: list[float] = []
-    phase_stats: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+    phase_stats: dict[str, dict[str, list[float]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
 
     try:
         for _, t, frame in read_video_frames(clip_path):
@@ -386,7 +444,7 @@ def diagnose_engine3():
         p25, med, p75, p90 = np.percentile(arr_s, [25, 50, 75, 90])
         print(
             f"Moving detection speed stats (speed > 0.5 m/s, n={len(arr_s)}): "
-            f"p25={p25:.2f}, median={med:.2f}, p75={p75:.2f}, p90={p90:.2f} m/s"
+            f"p25={p25:.2f}, median={med:.2f}, p75={p75:.2f}, p90={p90:.2f} nominal map units/playback s (scale and clock unverified)"
         )
     else:
         print("Moving detection speed stats: no samples > 0.5 m/s")
@@ -394,16 +452,18 @@ def diagnose_engine3():
     # Projected (x_m, y_m) percentiles
     xs_arr, ys_arr = np.array(all_xs), np.array(all_ys)
     print(
-        f"Projected x_m (n={len(xs_arr)}): min={xs_arr.min():.2f}, p10={np.percentile(xs_arr,10):.2f}, "
-        f"p90={np.percentile(xs_arr,90):.2f}, max={xs_arr.max():.2f}"
+        f"Projected x_m (n={len(xs_arr)}): min={xs_arr.min():.2f}, p10={np.percentile(xs_arr, 10):.2f}, "
+        f"p90={np.percentile(xs_arr, 90):.2f}, max={xs_arr.max():.2f}"
     )
     print(
-        f"Projected y_m (n={len(ys_arr)}): min={ys_arr.min():.2f}, p10={np.percentile(ys_arr,10):.2f}, "
-        f"p90={np.percentile(ys_arr,90):.2f}, max={ys_arr.max():.2f}"
+        f"Projected y_m (n={len(ys_arr)}): min={ys_arr.min():.2f}, p10={np.percentile(ys_arr, 10):.2f}, "
+        f"p90={np.percentile(ys_arr, 90):.2f}, max={ys_arr.max():.2f}"
     )
 
     # Dominant traffic flow directions: 8 compass sectors (45-deg bins)
-    sector_tracks: dict[str, list[tuple[tuple[float, float], tuple[float, float]]]] = defaultdict(list)
+    sector_tracks: dict[str, list[tuple[tuple[float, float], tuple[float, float]]]] = (
+        defaultdict(list)
+    )
     for tid, pts in track_pts.items():
         if len(pts) < 2:
             continue
@@ -414,15 +474,17 @@ def diagnose_engine3():
         hdg = degrees(atan2(y1 - y0, x1 - x0))
         sector_tracks[sector_name(hdg)].append(((x0, y0), (x1, y1)))
 
-    print("\nDominant traffic flow directions (net displacement >= 2.0 m, 8 compass sectors):")
+    print(
+        "\nDominant traffic flow directions (net displacement >= 2.0 m, 8 compass sectors):"
+    )
     for sec in sorted(sector_tracks, key=lambda s: -len(sector_tracks[s])):
         items = sector_tracks[sec]
         starts = np.array([a for a, _ in items])
         ends = np.array([b for _, b in items])
         print(
             f"  {sec:<16}: count={len(items):>3} | "
-            f"avg_entry=({starts[:,0].mean():.2f}, {starts[:,1].mean():.2f}) -> "
-            f"avg_exit=({ends[:,0].mean():.2f}, {ends[:,1].mean():.2f})"
+            f"avg_entry=({starts[:, 0].mean():.2f}, {starts[:, 1].mean():.2f}) -> "
+            f"avg_exit=({ends[:, 0].mean():.2f}, {ends[:, 1].mean():.2f})"
         )
 
     print(
@@ -435,10 +497,12 @@ def diagnose_engine3():
         print(
             f"  lane_id={lane['lane_id']}: heading={hdg:+.1f} deg ({sector_name(hdg)}), "
             f"samples={cnt}, half_width_m={lane['half_width_m']:.2f}, "
-            f"start=({pts[0,0]:.2f},{pts[0,1]:.2f}) -> end=({pts[-1,0]:.2f},{pts[-1,1]:.2f})"
+            f"start=({pts[0, 0]:.2f},{pts[0, 1]:.2f}) -> end=({pts[-1, 0]:.2f},{pts[-1, 1]:.2f})"
         )
 
-    print(f"\nTotal PET < 1.5s events fired: {len(pet_log)}")
+    print(
+        f"\nPromoted crossing candidates: {len(pet_log)}; unverified visits: {e3.pet.unverified_candidates}; time basis: playback seconds"
+    )
     for ev in pet_log[:20]:
         lat_str = f" ({ev['lat']:.5f}, {ev['lng']:.5f})" if "lat" in ev else ""
         print(

@@ -13,6 +13,12 @@ export class StereoAlert {
   private cancelCurrent?: () => void;
   private urgentPlaying = false;
 
+  private urgentTtc = Infinity;
+  get status() {
+    if (this.context?.state !== "running" || !this.voice.size) return "locked";
+    return this.context.currentTime < this.nextAvailable ? "busy" : "ready";
+  }
+
   async enable() {
     this.context ??= new AudioContext();
     const context = this.context;
@@ -41,8 +47,9 @@ export class StereoAlert {
     if (context?.state !== "running" || !buffer) return false;
 
     const now = context.currentTime;
+    const ttc = Number.isFinite(command.ttc_sec) && command.ttc_sec! > 0 ? command.ttc_sec! : Infinity;
     if (now < this.nextAvailable) {
-      if (!command.urgent || this.urgentPlaying) return false;
+      if (!command.urgent || (this.urgentPlaying && ttc >= this.urgentTtc)) return false;
       this.cancelCurrent?.();
     }
 
@@ -97,6 +104,7 @@ export class StereoAlert {
     voice.onended = cleanup;
     voice.start(now + 0.2);
     this.nextAvailable = now + 0.2 + buffer.duration;
+    this.urgentTtc = ttc;
     this.urgentPlaying = command.urgent;
     this.cancelCurrent = cancel;
     return true;

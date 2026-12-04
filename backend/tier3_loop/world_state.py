@@ -15,6 +15,7 @@ class WorldState:
         self.hotspots = deque(maxlen=capacity)
         self.tokens = deque(maxlen=capacity)
         self.ledger = deque(maxlen=capacity)
+        self.credited = {}
         self.generation = 0
         self.score = 50
 
@@ -75,18 +76,38 @@ class WorldState:
                 None,
             )
 
-    def complete_event(self, generation, event_id, receipt, verdict, token):
+    def complete_event(
+        self,
+        generation,
+        event_id,
+        receipt,
+        verdict,
+        token,
+        source_id=None,
+        trigger_ts=None,
+    ):
         raw = token.wire() if token else None
         with self.lock:
             if generation != self.generation:
                 return None
+            if source_id is not None:
+                episodes = self.credited.setdefault(source_id, [])
+                for original_ts, original_id in episodes:
+                    if abs(trigger_ts - original_ts) <= 3:
+                        return {"duplicate_of": original_id}
+                if verdict.verdict != "INSUFFICIENT_EVIDENCE":
+                    episodes.append((trigger_ts, event_id))
             self.rev += 1
             self.score = max(0, min(100, self.score + verdict.defensive_skill_delta))
             self.ledger.append(
                 {
                     "event_id": event_id,
                     "receipt_sha256": receipt,
-                    "badge": "+Defensive Skill" if token else "Post-trip coaching",
+                    "badge": "+Defensive Skill"
+                    if token
+                    else "Evidence review"
+                    if verdict.verdict == "INSUFFICIENT_EVIDENCE"
+                    else "Post-trip coaching",
                     "delta": verdict.defensive_skill_delta,
                     "score": self.score,
                     "note": verdict.coaching_note,
@@ -100,6 +121,7 @@ class WorldState:
     def reset_demo(self):
         with self.lock:
             self.rev += 1
+            self.credited.clear()
             self.generation += 1
             self.score = 50
             self.tokens.clear()

@@ -62,76 +62,76 @@
     "approaches": {
       "north": [
         [
-          3.0,
-          6.5
+          3,
+          7
         ],
         [
-          9.0,
-          6.5
+          9,
+          7
         ],
         [
-          9.0,
-          12.5
+          9,
+          11.5
         ],
         [
-          3.0,
-          12.5
+          3,
+          11.5
         ]
       ],
       "west": [
         [
           -1.5,
-          2.0
+          3.1
         ],
         [
-          4.5,
-          2.0
+          3.5,
+          3.1
         ],
         [
-          4.5,
-          8.0
+          3.5,
+          6.9
         ],
         [
           -1.5,
-          8.0
+          6.9
         ]
       ]
     },
     "exits": {
       "south": [
         [
-          3.0,
-          -2.5
+          3,
+          -1
         ],
         [
-          9.0,
-          -2.5
+          9,
+          -1
         ],
         [
-          9.0,
-          3.5
+          9,
+          3
         ],
         [
-          3.0,
-          3.5
+          3,
+          3
         ]
       ],
       "east": [
         [
           8.5,
-          2.0
+          3.1
         ],
         [
-          14.5,
-          2.0
+          13.5,
+          3.1
         ],
         [
-          14.5,
-          8.0
+          13.5,
+          6.9
         ],
         [
           8.5,
-          8.0
+          6.9
         ]
       ]
     },
@@ -146,6 +146,9 @@
         "upstream": "west",
         "downstream": "east"
       }
-    ]
+    ],
+    "scale_verified": false,
+    "timing_verified": false,
+    "source_clock_note": "Normalized playback timestamps; acquisition clock and ground scale unverified."
   }
 }

@@ -27,6 +27,7 @@ def sheet(defensive=True):
 def facts(defensive=True):
     return {
         "peak_decel_g": 0.54,
+        "sustained_short_lead": not defensive,
         "gaze_on_road_pct_last_2s": 95 if defensive else 30,
         "new_lateral_track_entered_corridor": False,
         "lead_vehicle_ttc_t_minus_2s": None if defensive else 0.8,
@@ -222,3 +223,127 @@ def test_provider_request_and_invalid_reply(monkeypatch, provider):
     monkeypatch.setenv(provider + "_API_KEY", "local-test-only")
     assert CausalVLM().classify(jpeg, facts()).inference_mode == "LIVE_VLM"
     assert CausalVLM().classify(jpeg, facts()).inference_mode == "OFFLINE_FALLBACK"
+
+
+def test_abstention_with_unpaired_gaze_and_live_accusation(monkeypatch):
+    from backend.engine2_fairness.causal_vlm import Decision
+
+    jpeg = cv2.imencode(".jpg", np.full((360, 1536, 3), 120, np.uint8))[1].tobytes()
+    f = facts(False) | {
+        "sustained_short_lead": False,
+        "lead_vehicle_ttc_t_minus_2s": None,
+        "gaze_on_road_pct_last_2s": None,
+    }
+    client = CausalVLM()
+    assert client.classify(jpeg, f).verdict == "INSUFFICIENT_EVIDENCE"
+    assert (
+        client.classify(jpeg, f | {"sustained_short_lead": True}).verdict
+        == "AVOIDABLE_RISK"
+    )
+
+    async def accuse(*args):
+        return Decision(
+            verdict="AVOIDABLE_RISK",
+            root_cause="open_sightline_tailgating",
+            driver_fault_score=0.9,
+            defensive_skill_delta=-5,
+            evidence_summary="Claim",
+            coaching_note="Review",
+            confidence=0.9,
+        )
+
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.setattr(client, "_live", accuse)
+    v = client.classify(jpeg, f)
+    assert (v.verdict, v.driver_fault_score, v.defensive_skill_delta) == (
+        "INSUFFICIENT_EVIDENCE",
+        0,
+        0,
+    )
+
+
+def test_credit_replay_uses_original_timestamp():
+    b = WorldState()
+    v = CausalVLM().classify(sheet(), facts())
+    token = FrictionToken.make(DEMO_BRAKE, v.root_cause, 0.5, 1700000000)
+    for idx, t in enumerate([7, 7, 6.5, 7.5, 10, 10.01]):
+        item = b.complete_event(0, str(idx), "a" * 64, v, token, "recording", t)
+        if idx in [1, 2, 3, 4]:
+            assert item == {"duplicate_of": "0"}
+    state = b.snapshot()
+    assert len(state["friction_tokens"]) == len(state["phyd_ledger"]) == 2
+    assert state["skill_score"] == 80
+
+
+def test_hotspot_aggregation():
+    router = ZenRouter()
+    h = {"pet_sec": 0.8, "junction": "junction_a", "id": 1}
+    r = router.routes({"friction_tokens": [], "hotspots": [h] * 55})
+    (marker,) = r["markers"]
+    assert marker["penalty"] == 28 and "55 playback-s" in marker["label"]
+    assert "simulated" in marker["location_source"]
+
+
+def test_receipt_original_waveform(tmp_path):
+    from types import SimpleNamespace
+
+    from backend.engine2_fairness.service import Engine2
+
+    e = Engine2(tmp_path, tmp_path, WorldState(), lambda: None)
+    e.road = SimpleNamespace(
+        reset=lambda: None, close=lambda: None, road=lambda *a: (None, {"tracks": []})
+    )
+    try:
+        for i in range(45):
+            e.frame(road_frame(i / 30), i / 30)
+        buf = e.ring.dump_window()
+        f = e.facts(buf, buf, 44 / 30)
+        assert f["original_waveform"] and f["peak_decel_g"] == max(
+            p["g"] for p in e.wave if p["t"] >= 44 / 30 - 0.5
+        )
+    finally:
+        e.close()
+
+
+@pytest.mark.parametrize(
+    "manual,buffered,provenance",
+    [
+        (False, True, "optical_flow_auto"),
+        (True, True, "manual_live"),
+        (True, False, "manual_reconstructed"),
+    ],
+)
+def test_signed_trigger_provenance(tmp_path, manual, buffered, provenance):
+    from types import SimpleNamespace
+
+    from backend.engine2_fairness.service import Engine2
+
+    path = tmp_path / "drive.mp4"
+    write_brake(path, False)
+    engine = Engine2(tmp_path, tmp_path / "locked", WorldState(), lambda: None)
+    engine.road = SimpleNamespace(
+        reset=lambda: None,
+        close=lambda: None,
+        road=lambda *args: (None, {"tracks": []}),
+    )
+    buf = (
+        [
+            Sample(
+                i / 30, road_frame(i / 30, False), {"g": i / 100, "gaze_on_road": True}
+            )
+            for i in range(91)
+        ]
+        if buffered
+        else []
+    )
+    try:
+        engine._process("sample", path, 3.0, buf, manual, 0)
+        assert engine.problem is None
+        telemetry = engine.latest["telemetry"]
+        assert telemetry["trigger_provenance"] == provenance
+        assert telemetry["gaze_on_road_pct_last_2s"] is None
+        assert engine.locker.verify("sample")["valid"]
+        if buffered:
+            assert telemetry["peak_decel_g"] == 0.90
+    finally:
+        engine.close()

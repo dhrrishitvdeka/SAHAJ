@@ -31,8 +31,7 @@ export function ReceiptCheck({ id, receipt }: { id: string; receipt: string }) {
 export function Stage2Fairness() {
   const { data, connection } = useWebSocket<BrakeFrame>("/ws/engine2");
   const [error, setError] = useState(""),
-    [pending, busy] = useState(false),
-    [camera, enableCamera] = useState(false);
+    [pending, busy] = useState(false);
   const event = data?.event,
     v = event?.verdict,
     f = event?.telemetry;
@@ -92,9 +91,6 @@ export function Stage2Fairness() {
             Jump &amp; Trigger Peak Brake ({data.peak_brake_ts.toFixed(1)}s)
           </button>
         )}
-        <button aria-pressed={camera} onClick={() => enableCamera(!camera)}>
-          {camera ? "Stop cabin gaze" : "Use cabin gaze"}
-        </button>
       </Controls>
       {(error || data?.event_error || data?.error) && (
         <p role="alert">{error || data?.event_error || data?.error}</p>
@@ -111,13 +107,13 @@ export function Stage2Fairness() {
           />
           <h3>
             Visual braking waveform{" "}
-            <small>{(data?.decel_g_equiv ?? 0).toFixed(2)} g equiv.</small>
+            <small>{(data?.decel_g_equiv ?? 0).toFixed(2)} visual brake proxy</small>
           </h3>
           <svg
             className="wave"
             viewBox="0 0 400 110"
             role="img"
-            aria-label="Optical-flow braking waveform and 0.40 g threshold"
+            aria-label="Optical-flow braking waveform and 0.40 proxy threshold"
           >
             <line
               x1="0"
@@ -128,7 +124,7 @@ export function Stage2Fairness() {
               strokeDasharray="5 4"
             />
             <text x="4" y={y(0.4) - 4} fill="#ff899e" fontSize="11">
-              0.40 g
+              0.40 proxy
             </text>
             <polyline
               points={points
@@ -140,13 +136,7 @@ export function Stage2Fairness() {
               strokeWidth="2"
             />
           </svg>
-          {camera && (
-            <Feed
-              url="/api/engine1/cabin_feed"
-              label="Cabin gaze input"
-              waiting="Waiting for webcam 0…"
-            />
-          )}
+          <small>Gaze source · Prerecorded clip (presenter webcam excluded from fault scoring)</small>
         </article>
         <article>
           <h2>
@@ -165,9 +155,11 @@ export function Stage2Fairness() {
                 }
               >
                 {v.verdict === "DEFENSIVE_EVASION"
-                  ? "Rewarded · Defensive evasion"
-                  : "Coached · Avoidable risk"}
+                  ? (event.duplicate_of ? "Previously credited · Defensive evasion" : "Rewarded · Defensive evasion")
+                  : v.verdict === "INSUFFICIENT_EVIDENCE" ? "Review · Insufficient evidence" : "Coached · Avoidable risk"}
               </h3>
+              <p>Legacy telematics (g-only) vs. SAHAJ Causal · A threshold-only policy flags braking without context. {v.verdict === "DEFENSIVE_EVASION" ? "Defensive action carries zero penalty." : v.verdict === "INSUFFICIENT_EVIDENCE" ? "Insufficient evidence carries zero penalty." : "Coaching requires observed evidence."}</p>
+              {event.duplicate_of && <p>Previously reviewed · {event.duplicate_of}</p>}
               <p>{v.evidence_summary}</p>
               <p>{v.coaching_note}</p>
               <small>
@@ -178,8 +170,8 @@ export function Stage2Fairness() {
                 {Object.entries({
                   Clip: f.clip,
                   Trigger:
-                    f.trigger_source + " · " + f.trigger_ts_s.toFixed(2) + " s",
-                  "Peak deceleration": f.peak_decel_g + " g equiv.",
+                    f.trigger_provenance + " · " + f.trigger_ts_s.toFixed(2) + " s",
+                  "Visual brake proxy": f.peak_decel_g.toFixed(3),
                   "Observed road gaze":
                     f.gaze_on_road_pct_last_2s == null
                       ? "Unavailable"

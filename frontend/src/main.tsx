@@ -6,7 +6,10 @@ import { Stage2Fairness } from "./components/Stage2Fairness";
 import { Tier3ZenMap } from "./components/Tier3ZenMap";
 import "./style.css";
 
+import { StereoAlert } from "./audio/stereoAlert";
+
 function App() {
+  const [audio] = useState(() => new StereoAlert());
   const [stage, setStage] = useState(1);
   return (
     <>
@@ -43,7 +46,7 @@ function App() {
         </nav>
         <main>
           {stage === 1 ? (
-            <Stage1GazeGate />
+            <Stage1GazeGate audio={audio} />
           ) : stage === 2 ? (
             <Stage2Fairness />
           ) : stage === 3 ? (

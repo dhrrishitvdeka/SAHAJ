@@ -28,6 +28,15 @@ class Engine1:
         if self.tracker:
             self.tracker.reset()
 
+    def reset_session(self):
+        with self.estimator.lock:
+            self.estimator.blinks.clear()
+            self.estimator.offset = 0.0
+            self.estimator.calibration = None
+        with self.lock:
+            self.last_gaze = None
+            self.last_eye_closure = float("-inf")
+
     def calibrate(self):
         self.estimator.calibrate_center()
 
@@ -78,6 +87,9 @@ class Engine1:
         self.gate.cooldowns = {
             k: v for k, v in self.gate.cooldowns.items() if now - v[0] < 1.5
         }
+        self.gate.shadow = {
+            k: v for k, v in self.gate.shadow.items() if now - v[0] < 1.5
+        }
         for idx, cls, box in detections:
             boxes[idx] = box
             x1, y1, x2, y2 = box
@@ -103,6 +115,7 @@ class Engine1:
                 }
             )
             color = {
+                "TTC_UNAVAILABLE": (145, 145, 145),
                 "CLEAR": (175, 160, 140),
                 "SEEN_SILENT": (163, 229, 0),
                 "UNSEEN_ALERT": (0, 138, 255),
@@ -116,14 +129,13 @@ class Engine1:
         self.previous, self.boxes = gray, boxes
         for idx in self.scales.keys() - boxes.keys():
             del self.scales[idx]
-            self.gate.memory.pop(idx, None)
+            self.gate.close(idx)
         return display, {
             "timestamp": t,
             "tracks": tracks,
             "audio_cmd": commands,
             "gaze": gaze,
-            "suppressed_silent_count": self.gate.suppressed,
-            "silence_ratio": self.gate.suppressed / max(1, self.gate.episodes),
+            **self.gate.metrics(),
         }
 
     def close(self):

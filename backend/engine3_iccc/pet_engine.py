@@ -1,6 +1,7 @@
 from collections import defaultdict, deque
-from dataclasses import dataclass
-from math import floor
+from dataclasses import dataclass, field
+from itertools import combinations
+from math import floor, hypot
 
 from .virtual_lanes import angle_diff
 
@@ -14,6 +15,10 @@ class Visit:
     cell: tuple[int, int]
     heading_known: bool
     exit: float | None = None
+    crossed_in: bool = False
+    crossed_out: bool = False
+    snapshot: object = None
+    candidates: list = field(default_factory=list)
 
 
 def cell_crossings(start, end):
@@ -43,11 +48,16 @@ class PETEngine:
         self.previous = {}
         self.history = defaultdict(deque)
         self.pairs = {}
+        self.associated = {}
+        self.unverified_candidates = 0
 
     def enter(self, idx, v, cell, stamp, position):
         cls, heading = v["cls"], v["heading_deg"]
         known = v.get("heading_known", True)
         self.active[idx] = Visit(idx, cls, stamp, heading, cell, known)
+        visit = self.active[idx]
+        visit.crossed_in = idx in self.previous
+        visit.snapshot = v.get("snapshot")
         for other in reversed(self.history.get(cell, ())):
             gap = round(stamp - other.exit, 9)
             pair = tuple(sorted((idx, other.idx)))
@@ -63,18 +73,45 @@ class PETEngine:
                 not known or not other.heading_known or delta <= 25
             ):
                 continue
-            self.pairs[pair] = stamp
-            yield {
-                "track_ids": [other.idx, idx],
-                "classes": [other.cls, cls],
-                "timestamp": stamp,
-                "x_m": position[0],
-                "y_m": position[1],
-                "pet_sec": gap,
-                "delta_psi_deg": delta,
-            }
+            if not (other.crossed_in and other.crossed_out and visit.crossed_in):
+                self.unverified_candidates += 1
+                continue
+            if self.associated.get(pair, 0) >= 3:
+                continue
+            visit.candidates.append(
+                (
+                    {
+                        "cell": cell,
+                        "exit_a": other.exit,
+                        "track_ids": [other.idx, idx],
+                        "classes": [other.cls, cls],
+                        "timestamp": stamp,
+                        "x_m": position[0],
+                        "y_m": position[1],
+                        "pet_sec": gap,
+                        "delta_psi_deg": delta,
+                    },
+                    other.snapshot,
+                    visit.snapshot,
+                )
+            )
 
     def update(self, tracks, t):
+        associated = {}
+        for a, b in combinations(tracks, 2):
+            classes = {a["cls"], b["cls"]}
+            if "person" not in classes or classes.isdisjoint({"motorcycle", "bicycle"}):
+                continue
+            va, vb = a.get("speed_mps", 0), b.get("speed_mps", 0)
+            if (
+                vb > 0
+                and 0.6 <= va / vb <= 1.6
+                and hypot(a["x_m"] - b["x_m"], a["y_m"] - b["y_m"]) < 1.3
+                and angle_diff(a["heading_deg"], b["heading_deg"]) <= 25
+            ):
+                pair = tuple(sorted((a["track_id"], b["track_id"])))
+                associated[pair] = self.associated.get(pair, 0) + 1
+        self.associated = associated
         current = {}
         transitions = []
         for v in tracks:
@@ -101,11 +138,28 @@ class PETEngine:
             if old:
                 old.exit = stamp
                 if v is not None:
+                    old.crossed_out = True
+                    old.snapshot = v.get("snapshot")
+                    for event, first, second in old.candidates:
+                        pair = tuple(sorted(event["track_ids"]))
+                        if (
+                            event["timestamp"] - self.pairs.get(pair, float("-inf")) < 5
+                            or associated.get(pair, 0) >= 3
+                        ):
+                            continue
+                        self.pairs[pair] = event["timestamp"]
+                        if first is not None and second is not None:
+                            event["_frames"] = first, second
+                        events.append(event)
+                else:
+                    self.unverified_candidates += len(old.candidates)
+                old.candidates.clear()
+                if v is not None:
                     old.heading = v["heading_deg"]
                     old.heading_known = v.get("heading_known", True)
                 self.history[old.cell].append(old)
             if cell is not None:
-                events.extend(self.enter(idx, v, cell, stamp, point))
+                self.enter(idx, v, cell, stamp, point)
         for v in tracks:
             visit = self.active[v["track_id"]]
             visit.heading = v["heading_deg"]

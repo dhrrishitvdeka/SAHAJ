@@ -14,7 +14,13 @@ class FrictionToken(BaseModel):
     cell: str
     lat: float = Field(ge=-90, le=90)
     lng: float = Field(ge=-180, le=180)
-    cls: Literal["crater_pothole_evasion", "pedestrian_dart_out", "sudden_cut_in"]
+    cls: Literal[
+        "animal_present",
+        "animal_intrusion",
+        "crater_pothole_evasion",
+        "pedestrian_dart_out",
+        "sudden_cut_in",
+    ]
     g: float = Field(le=0)
     ts5m: int = Field(ge=0, multiple_of=300)
     def_: Literal[True] = Field(alias="def")

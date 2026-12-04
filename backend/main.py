@@ -189,6 +189,9 @@ def calibrate_ground(body: Calibration, request: Request):
         config = s.configs[s.junction] | body.model_dump(
             exclude_none=True, exclude={"junction"}, mode="json"
         )
+        config["scale_verified"] = (
+            False  # Edited landmarks invalidate the independent scale check.
+        )
         try:
             channel.engine.configure(config)
         except ValueError as exc:
@@ -290,15 +293,31 @@ def friction(token_id: int, request: Request):
 @app.post("/api/tier3/reset_demo")
 def reset_demo(request: Request):
     s = request.app.state.station
-    with s.lock, s.channels["engine2"].lock, s.channels["engine3"].lock:
-        for name in ("engine2", "engine3"):
+    with (
+        s.lock,
+        s.channels["engine1"].lock,
+        s.channels["engine2"].lock,
+        s.channels["engine3"].lock,
+    ):
+        for name in ("engine1", "engine2", "engine3"):
             channel = s.channels[name]
             if channel.source:
                 channel.source.control(False, 0)
             channel.clear()
+        s.channels["engine1"].engine.reset_session()
         s.bus.reset_demo()
         s.fairness.reset_demo()
     return {"version": s.bus.rev}
+
+
+@app.get("/api/engine3/conflict/{event_id}")
+def conflict(event_id: str, request: Request):
+    channel = request.app.state.station.channels["engine3"]
+    with channel.lock:
+        evidence = channel.engine.replay(event_id)
+    if evidence is None:
+        raise HTTPException(404, "Conflict evidence expired")
+    return evidence
 
 
 @app.get("/api/{engine}/{feed}")
@@ -317,6 +336,8 @@ async def video(engine: EngineName, feed: str, request: Request):
     async def frames():
         if cabin:
             await asyncio.to_thread(s.cabin.acquire)
+        channel = s.channels[engine]
+        await asyncio.to_thread(channel.viewer, 1)
         last = None
         try:
             while not await request.is_disconnected():
@@ -332,6 +353,7 @@ async def video(engine: EngineName, feed: str, request: Request):
                     last = data
                 await asyncio.sleep(0.02)
         finally:
+            await asyncio.shield(asyncio.to_thread(channel.viewer, -1))
             if cabin:
                 await asyncio.shield(asyncio.to_thread(s.cabin.release))
 
@@ -352,6 +374,9 @@ async def socket(ws: WebSocket, stream: str):
     disconnect = asyncio.create_task(ws.receive())
     previous = None
     connected_at = monotonic()
+    channel = s.channels.get(stream)
+    if channel:
+        await asyncio.to_thread(channel.viewer, 1)
     last_command = -1
     try:
         while not disconnect.done():
@@ -382,3 +407,5 @@ async def socket(ws: WebSocket, stream: str):
         pass
     finally:
         disconnect.cancel()
+        if channel:
+            await asyncio.shield(asyncio.to_thread(channel.viewer, -1))

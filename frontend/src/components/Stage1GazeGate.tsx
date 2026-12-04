@@ -94,12 +94,16 @@ function Radar({ gaze, tracks }: { gaze?: Gaze; tracks: Hazard[] }) {
   );
 }
 
-export function Stage1GazeGate() {
-  const audio = useRef(new StereoAlert()),
-    last = useRef(-1);
-  const [enabled, enable] = useState(false),
+export function Stage1GazeGate({audio}: {audio: StereoAlert}) {
+  const last = useRef(-1);
+  const [status, setStatus] = useState(audio.status),
     [error, setError] = useState(""),
     [pan, setPan] = useState(0);
+  const enabled = status !== "locked";
+  useEffect(() => {
+    const timer = window.setInterval(() => setStatus(audio.status), 150);
+    return () => window.clearInterval(timer);
+  }, [audio]);
   const { data, connection } = useWebSocket<Engine1Frame>(
     "/ws/engine1",
     (frame) => {
@@ -107,7 +111,7 @@ export function Stage1GazeGate() {
         (a, b) => Number(b.urgent) - Number(a.urgent),
       )) {
         if (cmd.event_id <= last.current) continue;
-        if (enabled && audio.current.play(cmd)) setPan(cmd.pan);
+        if (enabled && audio.play(cmd)) setPan(cmd.pan);
       }
       last.current = Math.max(
         last.current,
@@ -118,18 +122,12 @@ export function Stage1GazeGate() {
   useEffect(() => {
     if (connection !== "online") last.current = -1;
   }, [connection]);
-  useEffect(
-    () => () => {
-      void audio.current.close();
-    },
-    [],
-  );
   const action = async (cal: boolean) => {
     try {
       if (cal) await api("/api/engine1/calibrate", {});
       else {
-        await audio.current.enable();
-        enable(true);
+        await audio.enable();
+        setStatus(audio.status);
       }
       setError("");
     } catch (e) {
@@ -145,6 +143,8 @@ export function Stage1GazeGate() {
         subtitle="Road hazards, cabin gaze and directional alerts"
         connection={connection}
       />
+      {!enabled && <strong role="status" className="orange">AUDIO LOCKED - CLICK TO ENABLE STEREO</strong>}
+      <small>Audio {status}</small>
       <Controls engine="engine1" frame={data}>
         <button onClick={() => action(true)}>
           {gaze?.calibrating ? "Calibrating…" : "Zero-center calibrate (1s)"}
@@ -228,18 +228,9 @@ export function Stage1GazeGate() {
         </article>
       </section>
       <section className="metrics">
-        <div>
-          <span>Suppressed alerts</span>
-          <strong>{data?.suppressed_silent_count ?? "—"}</strong>
-        </div>
-        <div>
-          <span>Silence ratio</span>
-          <strong>
-            {data?.silence_ratio != null
-              ? (data.silence_ratio * 100).toFixed(0) + "%"
-              : "—"}
-          </strong>
-        </div>
+        <h3>Legacy ADAS vs. SAHAJ</h3>
+        <div>Always-alert cues {data?.baseline_cues ?? 0} · SAHAJ cues {data?.sahaj_cues ?? 0} · Avoided {data?.cues_avoided ?? 0}</div>
+        <div>Zero-cue episodes {data?.zero_cue_episodes ?? 0} / {data?.closed_episodes ?? 0} closed · Ever attended {data?.ever_attended_episodes ?? 0} · Hard-floor episodes {data?.urgent_escalations ?? 0}</div>
         <div>
           <span>Last stereo pan</span>
           <div className="pan">

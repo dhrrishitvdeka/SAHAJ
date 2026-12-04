@@ -1,3 +1,4 @@
+import hashlib
 import itertools
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -83,15 +84,9 @@ class Engine2:
         self.reset()
 
     def frame(self, frame, t):
-        value, fire = self.trigger.update(frame, t)
-        gaze = self.gaze()
-        angle = gaze["fused_gaze_deg"]
-        attending = (
-            None
-            if angle is None
-            else bool(abs(angle) <= 24 and not gaze["eyes_closed"])
-        )
-        self.ring.append(t, frame, {"g": value, "gaze_on_road": attending})
+        proxy_frame = cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA)
+        value, fire = self.trigger.update(proxy_frame, t)
+        self.ring.append(t, proxy_frame, {"g": value, "gaze_on_road": None})
         self.last_ts = t
         self.wave = (self.wave + [{"t": t, "g": round(value, 3)}])[-120:]
         if fire:
@@ -125,7 +120,7 @@ class Engine2:
             )
         return eid
 
-    def facts(self, samples, buffer, t):
+    def facts(self, samples, buffer, t, *, automatic=False):
         if self.road is None:
             self.road = Engine1(self.models)
             self.road.tracker = Tracker(
@@ -136,23 +131,48 @@ class Engine2:
         last_angles = {}
         lateral = None
         animal_hits = {}
-        motion = JerkTrigger()
+        animal_crossed = False
+        short_run = {}
+        sustained = False
+        motion = JerkTrigger(smooth_window=5)
         peak = 0.0
         for i, s in enumerate(samples[:76]):
             if i and s.ts == samples[i - 1].ts:
                 continue
             g, _ = motion.update(s.frame, s.ts)
-            peak = max(peak, g)
+            if t - 0.5 <= s.ts <= t:
+                peak = max(peak, g)
             if i % 2 and i not in (15, 75):
                 continue
             _, road = self.road.road(s.frame, s.ts)
             frame_h = max(1, s.frame.shape[0])
+            active_ids = {r["track_id"] for r in road["tracks"]}
+            short_run = {k: v for k, v in short_run.items() if k in active_ids}
             for tr in road["tracks"]:
                 a = tr["azimuth_deg"]
                 box_h = tr["bbox"][3] - tr["bbox"][1]
                 old = last_angles.get(tr["track_id"])
-                if old is not None and abs(old) > 15 and abs(a) <= 15 and s.ts >= t - 2:
+                if (
+                    old is not None
+                    and t - 2 <= old[0] < s.ts <= t
+                    and s.ts - old[0] <= 0.2
+                    and old[1] == tr["cls"]
+                    and abs(old[2]) > 15
+                    and abs(a) <= 15
+                ):
                     lateral = tr["cls"]
+                    if tr["cls"] in {"cow", "dog"}:
+                        animal_crossed = True
+                idx = tr["track_id"]
+                short = (
+                    tr["cls"] in {"car", "bus", "truck", "motorcycle", "auto_rickshaw"}
+                    and t - 2.2 <= s.ts <= t - 0.5
+                    and abs(a) <= 15
+                    and tr["ttc_sec"] is not None
+                    and tr["ttc_sec"] <= 1.8
+                )
+                short_run[idx] = short_run.get(idx, 0) + 1 if short else 0
+                sustained |= short_run[idx] >= 3
                 if (
                     tr["cls"] in {"cow", "dog"}
                     and s.ts >= t - 2
@@ -163,30 +183,32 @@ class Engine2:
                     prev_cnt, prev_cls = animal_hits.get(tid, (0, tr["cls"]))
                     chosen = "cow" if "cow" in (prev_cls, tr["cls"]) else tr["cls"]
                     animal_hits[tid] = (prev_cnt + 1, chosen)
-                    if prev_cnt + 1 >= 2 and lateral not in {"cow", "dog"}:
-                        lateral = chosen
-                    elif prev_cnt + 1 >= 2 and chosen == "cow":
-                        lateral = "cow"
                 if (
                     abs(s.ts - (t - 2)) <= 0.1
                     and abs(a) <= 15
                     and tr["ttc_sec"] is not None
                 ):
                     lead = min(lead or 10, tr["ttc_sec"])
-                last_angles[tr["track_id"]] = a
-        observed = weighted = 0.0
-        for a, b in itertools.pairwise(buffer):
-            dt = max(0.0, min(b.ts, t, a.ts + 0.2) - max(a.ts, t - 2))
-            if a.telemetry["gaze_on_road"] is not None:
-                observed += dt
-                weighted += dt * a.telemetry["gaze_on_road"]
-        peak = max([peak] + [s.telemetry["g"] for s in buffer if t - 0.5 <= s.ts <= t])
+                last_angles[tr["track_id"]] = (s.ts, tr["cls"], a)
+        measured = [s for s in buffer if t - 0.5 - 1e-6 <= s.ts <= t + 1e-6]
+        original = (
+            measured
+            and buffer[0].ts <= max(0, t - 0.5) + 0.06
+            and t - measured[-1].ts <= 0.06
+            and all(b.ts - a.ts <= 0.20 for a, b in itertools.pairwise(measured))
+        )
+        original = bool(measured) if automatic else bool(original)
+        if original:
+            peak = max(s.telemetry["g"] for s in measured)
         return {
             "peak_decel_g": round(peak, 3),
-            "gaze_on_road_pct_last_2s": round(100 * weighted / observed, 1)
-            if observed
-            else None,
-            "gaze_observed_s": round(observed, 3),
+            "original_waveform": original,
+            "animal_present": any(n >= 2 for n, _ in animal_hits.values()),
+            "animal_crossed": animal_crossed,
+            "sustained_short_lead": sustained,
+            "paired_live_gaze": False,
+            "gaze_on_road_pct_last_2s": None,
+            "gaze_observed_s": 0.0,
             "new_lateral_track_entered_corridor": lateral is not None,
             "lateral_class": lateral,
             "lead_vehicle_ttc_t_minus_2s": lead,
@@ -197,12 +219,19 @@ class Engine2:
             samples = evidence_window(path, t, buffer)
             evidence = RingBuffer(samples)
             jpeg = contact_sheet(evidence.extract_keyframes(t))
-            facts = self.facts(samples, buffer, t)
+            facts = self.facts(samples, buffer, t, automatic=not manual)
             verdict = self.vlm.classify(jpeg, facts)
             telemetry = dict(
                 **facts,
                 clip=path.name,
                 trigger_ts_s=t,
+                trigger_provenance=(
+                    "optical_flow_auto"
+                    if not manual
+                    else "manual_live"
+                    if facts["original_waveform"]
+                    else "manual_reconstructed"
+                ),
                 trigger_source="manual" if manual else "optical_flow",
                 first_source_s=samples[0].ts,
                 last_source_s=samples[-1].ts,
@@ -220,12 +249,20 @@ class Engine2:
                 if verdict.verdict == "DEFENSIVE_EVASION"
                 else None
             )
+            with path.open("rb") as stream:
+                source_id = hashlib.file_digest(stream, "sha256").hexdigest()
             with self.lock:
                 if generation == self.bus.generation:
                     item = self.bus.complete_event(
-                        generation, eid, receipt, verdict, token
+                        generation, eid, receipt, verdict, token, source_id, t
                     )
-                    self.latest = dict(event_id=eid, friction=item, **meta)
+                    duplicate = (item or {}).get("duplicate_of")
+                    self.latest = dict(
+                        event_id=eid,
+                        duplicate_of=duplicate,
+                        friction=None if duplicate else item,
+                        **meta,
+                    )
         except Exception as exc:
             import logging
 

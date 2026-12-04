@@ -17,11 +17,27 @@ def occupancy(points, tracks):
 
 
 def pressures(config, tracks):
-    upstream = {k: occupancy(p, tracks) for k, p in config["approaches"].items()}
-    downstream = {k: occupancy(p, tracks) for k, p in config["exits"].items()}
+    zones = [
+        (group, name, np.asarray(poly, np.float32))
+        for group in ("approaches", "exits")
+        for name, poly in sorted(config[group].items())
+    ]
+    loads = {(group, name): 0.0 for group, name, _ in zones}
+    for track in tracks:
+        if track["cls"] == "person":
+            continue
+        for group, name, poly in zones:
+            if cv2.pointPolygonTest(poly, (track["x_m"], track["y_m"]), False) >= 0:
+                loads[group, name] += track["footprint_l_m"] * track["footprint_w_m"]
+                break
+    for group, name, poly in zones:
+        loads[group, name] = min(1.0, loads[group, name] / cv2.contourArea(poly))
     result = []
     for phase in config["phases"]:
-        u, d = upstream[phase["upstream"]], downstream[phase["downstream"]]
+        u, d = (
+            loads["approaches", phase["upstream"]],
+            loads["exits", phase["downstream"]],
+        )
         spill = d >= 0.75
         pressure = 0.0 if spill else max(0.0, u - d)
         advisory = (

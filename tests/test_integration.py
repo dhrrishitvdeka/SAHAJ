@@ -37,9 +37,10 @@ def test_crossing_to_world_bus_with_geo(tmp_path):
     )
     detections = iter(
         [
-            [(1, "car", (0.1, 0, 0.9, 0.5))],
-            [(1, "car", (1.1, 0, 1.9, 0.5))],
-            [(2, "person", (0.1, 0, 0.9, 0.5))],
+            [(1, "car", (2, 0, 2, 3.5))],
+            [(1, "car", (8, 0, 8, 3.5))],
+            [(2, "person", (3.5, 0, 3.5, 2))],
+            [(2, "person", (3.5, 0, 3.5, 8))],
         ]
     )
 
@@ -49,18 +50,25 @@ def test_crossing_to_world_bus_with_geo(tmp_path):
 
     engine.tracker = InputTracks()
     try:
-        for t in [0, 0.25, 1.45]:
+        for t in [0, 0.25, 1.2, 1.45]:
             _, data = engine.frame(np.zeros((10, 10, 3), dtype=np.uint8), t)
             frame = Engine3FramePayload.model_validate(data)
         event = frame.pet_events[0]
-        assert event.pet_sec == pytest.approx(1.45 - 0.125)
+        assert event.verified is False
+        replay = engine.replay(event.event_id)
+        assert len(replay["frames"]) == 2
+        assert all(
+            f["image"].startswith("data:image/jpeg;base64,") for f in replay["frames"]
+        )
+        assert engine.replay("expired") is None
+        assert event.pet_sec == pytest.approx(1.2 + 0.25 / 2.1 - 0.5 / 2.1)
         (hotspot,) = bus.snapshot()["hotspots"]
         assert hotspot["junction"] == "junction" and hotspot["classes"] == [
             "car",
             "person",
         ]
-        assert hotspot["lat"] == pytest.approx(19 + 0.5 / 1e5, abs=1e-8)
-        assert hotspot["lng"] == pytest.approx(72 + 0.5 / 1e5, abs=1e-8)
+        assert hotspot["lat"] == pytest.approx(19 + 3 / 1e5, abs=1e-8)
+        assert hotspot["lng"] == pytest.approx(72 + 3.5 / 1e5, abs=1e-8)
     finally:
         engine.close()
 

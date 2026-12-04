@@ -127,7 +127,7 @@ export function BevRadar({
         ctx.restore();
       }
       hits.current = [];
-      for (const e of frame?.pet_events ?? []) {
+      for (const e of frame?.pet_events?.slice(-12) ?? []) {
         const [x, y] = pos([e.x_m, e.y_m]),
           pulse = window.matchMedia("(prefers-reduced-motion: reduce)").matches
             ? 0
@@ -144,9 +144,9 @@ export function BevRadar({
             e.classes.join(" / ") +
             " · #" +
             e.track_ids.join(" / #") +
-            " · PET " +
+            (e.verified ? " · verified PET < 1.5s · " : " · candidate · ") +
             e.pet_sec.toFixed(2) +
-            " s · " +
+            (e.verified ? " s · " : " playback s · ") +
             e.delta_psi_deg.toFixed(0) +
             "°",
         });

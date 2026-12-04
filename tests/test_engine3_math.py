@@ -59,9 +59,12 @@ def agent(i, x, heading, cls="car"):
 )
 def test_pet(heading, gap, cls, expected):
     p = PETEngine()
+    p.update([agent(1, -0.1, 0)], -0.1)
     p.update([agent(1, 0.1, 0)], 0)
     p.update([agent(1, 1.0, 0)], 0.2)
-    events = p.update([agent(2, 0.2, heading, cls)], 0.2 + gap)
+    p.update([agent(2, -0.1, heading, cls)], 0.19 + gap)
+    assert not p.update([agent(2, 0, heading, cls)], 0.2 + gap)
+    events = p.update([agent(2, 1.0, heading, cls)], 0.3 + gap)
     assert len(events) == expected
     if expected:
         assert events[0]["pet_sec"] == pytest.approx(gap)
@@ -106,3 +109,46 @@ def test_fast_tracks_cross_unsampled_pet_cell():
         (0.25, (0, 0)),
         (0.75, (-1, -1)),
     ]
+
+
+def test_unobserved_visit_does_not_promote():
+    p = PETEngine()
+    p.update([agent(1, 0.5, 0)], 0)
+    p.update([], 0.1)
+    assert not p.update([agent(2, 0.5, 90)], 0.4)
+    assert not p.update([agent(2, 1.1, 90)], 0.5)
+    assert p.unverified_candidates == 1
+
+
+def test_boundary_vehicle_assigned_once():
+    a = [(0, 0), (2, 0), (2, 2), (0, 2)]
+    b = [(x + 2, y) for x, y in a]
+    config = {
+        "approaches": {"a": a},
+        "exits": {"b": b},
+        "phases": [{"id": "x", "upstream": "a", "downstream": "b"}],
+    }
+    v = {
+        "x_m": 2.0,
+        "y_m": 1.0,
+        "footprint_l_m": 1.0,
+        "footprint_w_m": 1.0,
+        "cls": "car",
+    }
+    r = pressures(config, [v])[0]
+    assert (r["upstream_occ"], r["downstream_occ"]) == (0.25, 0.0)
+
+
+@pytest.mark.parametrize("matched_speed,expected", [(True, 0), (False, 1)])
+def test_rider_association_requires_motion_and_proximity(matched_speed, expected):
+    p = PETEngine()
+    events = []
+    for i in range(18):
+        x = -0.7 + i * 0.2
+        tracks = [
+            agent(1, x, 0, "motorcycle") | {"speed_mps": 2.0},
+            agent(2, x - 1.2, 0, "person")
+            | {"speed_mps": 2.0 if matched_speed else 0.5},
+        ]
+        events.extend(p.update(tracks, i * 0.1))
+    assert len(events) == expected

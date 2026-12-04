@@ -16,6 +16,8 @@ class Attention:
     last: float | None = None
     last_seen: float = float("-inf")
     aligned: bool = False
+    emitted: bool = False
+    urgent: bool = False
     counted: bool = False
 
 
@@ -25,12 +27,38 @@ class CausalGate:
         self.cooldowns = {}
         self.suppressed = self.episodes = 0
 
+        self.closed = self.zero = self.escalations = self.baseline = self.actual = 0
+        self.shadow = {}
+
+    def close(self, idx):
+        episode = self.memory.pop(idx, None)
+        if episode:
+            self.closed += 1
+            self.zero += int(
+                episode.counted and not episode.emitted and not episode.urgent
+            )
+
+    def metrics(self):
+        return {
+            "closed_episodes": self.closed,
+            "zero_cue_episodes": self.zero,
+            "ever_attended_episodes": self.suppressed,
+            "urgent_escalations": self.escalations,
+            "baseline_cues": self.baseline,
+            "sahaj_cues": self.actual,
+            "cues_avoided": self.baseline - self.actual,
+        }
+
     def update(
         self, idx, t, angle, ttc, gaze, observed_at=None, last_eye_closure=float("-inf")
     ):
         if ttc is None or ttc > 2.8:
-            self.memory.pop(idx, None)
-            return "CLEAR", 0.0, None
+            self.close(idx)
+            return (
+                ("TTC_UNAVAILABLE" if ttc is None and abs(angle) <= 42 else "CLEAR"),
+                0.0,
+                None,
+            )
         if idx not in self.memory:
             self.memory[idx] = Attention()
             self.episodes += 1
@@ -57,13 +85,20 @@ class CausalGate:
             m.last_seen = sample_t
         m.last, m.aligned = sample_t, aligned
         urgent = ttc < 0.9
+        last, was_urgent = self.shadow.get(idx, (float("-inf"), False))
+        if t - last >= 1.5 or urgent and not was_urgent:
+            self.baseline += 1
+            self.shadow[idx] = t, urgent
+        if aligned and m.dwell >= 250 - 1e-7 and not m.counted:
+            self.suppressed += 1
+            m.counted = True
         if urgent:
+            if not m.urgent:
+                self.escalations += 1
+                m.urgent = True
             state = "HARD_FLOOR_OVERRIDE"
-        elif valid and m.dwell >= 250 - 1e-7:
+        elif aligned and m.dwell >= 250 - 1e-7:
             state = "SEEN_SILENT"
-            if not m.counted:
-                self.suppressed += 1
-                m.counted = True
         else:
             state = "UNSEEN_ALERT"
         cmd = None
@@ -71,7 +106,10 @@ class CausalGate:
         if state != "SEEN_SILENT" and (
             t - last_audio >= 1.5 or urgent and not last_urgent
         ):
+            self.actual += 1
+            m.emitted = True
             cmd = {
+                "ttc_sec": ttc,
                 "event_id": next(EVENT_IDS),
                 "track_id": idx,
                 "pan": max(-1.0, min(1.0, angle / 30)),

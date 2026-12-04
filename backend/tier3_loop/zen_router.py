@@ -33,7 +33,14 @@ class ZenRouter:
                         "location_source": row["location_source"],
                     }
                 )
+        groups = {}
         for h in snapshot["hotspots"]:
+            if h["pet_sec"] < 1.5:
+                groups.setdefault(h["junction"], []).append(h)
+        for junction, rows in groups.items():
+            h = rows[0]
+            count = len(rows)
+            verified = all(r.get("verified") for r in rows)
             if h["pet_sec"] >= 1.5:
                 continue
             if h.get("lat") is not None and h.get("lng") is not None:
@@ -48,10 +55,18 @@ class ZenRouter:
                 {
                     "id": f"P{h['id']}",
                     "kind": "PET",
-                    "label": f"PET {h['pet_sec']:.2f} s",
+                    "label": f"{junction} ({count} "
+                    + (
+                        "verified conflicts)"
+                        if verified
+                        else "playback-s candidates · simulated)"
+                    ),
+                    "penalty": min(28, 16 + 4 * (count - 1)),
                     "lat": point[0],
                     "lng": point[1],
-                    "location_source": source,
+                    "location_source": source
+                    if verified
+                    else "simulated / demo-anchored",
                 }
             )
         hits = []
@@ -67,7 +82,7 @@ class ZenRouter:
                     nearby.append(m)
             hits.append(nearby)
         stress = [
-            e["stress"] + sum(16 if h["kind"] == "PET" else 12 for h in group)
+            e["stress"] + sum(h.get("penalty", 12) for h in group)
             for e, group in zip(self.edges, hits)
         ]
 

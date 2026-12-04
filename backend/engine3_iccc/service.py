@@ -1,7 +1,9 @@
+import base64
 from collections import OrderedDict, deque
 from concurrent.futures import ThreadPoolExecutor
 from math import atan2, degrees, hypot
 from time import monotonic
+from uuid import uuid4
 
 import cv2
 import numpy as np
@@ -33,7 +35,7 @@ class Engine3:
         self.metric_to_geo = geo @ np.linalg.inv(h) if geo is not None else None
         xs = [p[0] for p in config["ground_points"]]
         ys = [p[1] for p in config["ground_points"]]
-        self.roi_bounds = (min(xs) - 6.0, max(xs) + 8.0, min(ys) - 4.0, max(ys) + 6.0)
+        self.roi_bounds = (min(xs) - 1.5, max(xs) + 1.5, min(ys) - 1.0, max(ys) + 1.5)
         self.reset()
 
     def reset(self):
@@ -43,7 +45,9 @@ class Engine3:
         self.next_cluster = 0.0
         self.paths, self.motion = OrderedDict(), {}
         self.headings = {}
-        self.events = deque(maxlen=100)
+        self.evidence = OrderedDict()
+        self.promoted_count = 0
+        self.events = deque(maxlen=24)
         self.pet = PETEngine()
         self.lanes = []
         if self.tracker:
@@ -51,7 +55,7 @@ class Engine3:
 
     def frame(self, frame, t):
         if self.tracker is None:
-            self.tracker = Tracker(self.model_dir)
+            self.tracker = Tracker(self.model_dir, conf=0.30)
         tracks, active = [], set()
         display = frame.copy()
         w, h = self.config["image_size"]
@@ -67,9 +71,12 @@ class Engine3:
                 continue
             active.add(idx)
             history = self.motion.setdefault(idx, deque(maxlen=5))
+            if history:
+                x = 0.35 * x + 0.65 * history[-1][0]
+                y = 0.35 * y + 0.65 * history[-1][1]
             history.append((x, y, t))
             dx, dy, dt = x - history[0][0], y - history[0][1], t - history[0][2]
-            if hypot(dx, dy) >= 0.1:
+            if hypot(dx, dy) >= 0.5:
                 self.headings[idx] = degrees(atan2(dy, dx))
             heading = self.headings.get(idx, 0.0)
             length, width = FOOTPRINTS[cls]
@@ -116,22 +123,60 @@ class Engine3:
         observations = [
             v | {"heading_known": v["track_id"] in self.headings} for v in tracks
         ]
+        if observations:
+            ok, jpeg = cv2.imencode(
+                ".jpg", cv2.resize(display, (640, 360)), [cv2.IMWRITE_JPEG_QUALITY, 65]
+            )
+            if ok:
+                snapshot = (t, jpeg.tobytes())
+                for obs in observations:
+                    obs["snapshot"] = snapshot
         for event in self.pet.update(observations, t):
+            first, second = event.pop("_frames")
+            eid = uuid4().hex
+            event.update(
+                event_id=eid,
+                verified=bool(
+                    self.config.get("scale_verified")
+                    and self.config.get("timing_verified")
+                ),
+            )
+            self.evidence[eid] = (dict(event), first, second)
+            if len(self.evidence) > 24:
+                self.evidence.popitem(last=False)
+            self.promoted_count += 1
             if self.metric_to_geo is not None:
                 event["lat"], event["lng"] = project(
                     self.metric_to_geo, (event["x_m"], event["y_m"])
                 )
             self.events.append(event)
             self.on_pet(dict(event))
-        while self.events and t - self.events[0]["timestamp"] > 5.0:
-            self.events.popleft()
         return display, {
+            "promoted_count": self.promoted_count,
+            "unverified_candidates": self.pet.unverified_candidates,
             "timestamp": t,
             "tracks": tracks,
             "lanes": self.lanes,
             "pet_events": list(self.events),
             "phases": pressures(self.config, tracks),
             "junction": self.config,
+        }
+
+    def replay(self, eid):
+        item = self.evidence.get(eid)
+        if item is None:
+            return None
+        event, *frames = item
+        return {
+            "event": event,
+            "frames": [
+                {
+                    "timestamp": t,
+                    "image": "data:image/jpeg;base64,"
+                    + base64.b64encode(image).decode("ascii"),
+                }
+                for t, image in frames
+            ],
         }
 
     def close(self):

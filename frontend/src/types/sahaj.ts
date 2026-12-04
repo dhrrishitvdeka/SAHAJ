@@ -10,6 +10,7 @@ export type RoadClass =
   | "auto_rickshaw";
 export type WatchMessage = "Watch Left" | "Watch Right" | "Watch Ahead";
 export type HazardState =
+  | "TTC_UNAVAILABLE"
   | "CLEAR"
   | "UNSEEN_ALERT"
   | "SEEN_SILENT"
@@ -52,6 +53,7 @@ export interface AudioCommand {
   track_id: number;
   pan: number;
   message: WatchMessage;
+  ttc_sec?: number;
   urgent: boolean;
 }
 
@@ -60,7 +62,13 @@ export interface Engine1Frame extends StreamStatus {
   tracks?: Hazard[];
   audio_cmd?: AudioCommand[];
   suppressed_silent_count?: number;
-  silence_ratio?: number;
+  closed_episodes?: number;
+  zero_cue_episodes?: number;
+  ever_attended_episodes?: number;
+  urgent_escalations?: number;
+  baseline_cues?: number;
+  sahaj_cues?: number;
+  cues_avoided?: number;
 }
 
 export interface BevTrack {
@@ -82,6 +90,8 @@ export interface VirtualLane {
 }
 
 export interface PetEvent {
+  event_id: string;
+  verified: boolean;
   track_ids: [number, number];
   classes: [RoadClass, RoadClass];
   x_m: number;
@@ -103,6 +113,8 @@ export interface Phase {
 }
 
 export interface Junction {
+  scale_verified?: boolean;
+  timing_verified?: boolean;
   image_points: Point[];
   ground_points: Point[];
   geo_points?: Point[] | null;
@@ -114,6 +126,8 @@ export interface Junction {
 }
 
 export interface Engine3Frame extends StreamStatus {
+  promoted_count?: number;
+  unverified_candidates?: number;
   tracks?: BevTrack[];
   lanes?: VirtualLane[];
   pet_events?: PetEvent[];

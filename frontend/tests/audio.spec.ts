@@ -49,6 +49,11 @@ test("directional ping and spoken cue reach the requested stereo channel", async
         }),
       );
     }
+    const priority = new StereoAlert();
+    await priority.enable();
+    const cmd = {track_id:1,event_id:3,urgent:true,pan:0,message:"Watch Ahead"};
+    if (!priority.play({...cmd,ttc_sec:.8}) || !priority.play({...cmd,ttc_sec:.4}) ||
+        priority.play({...cmd,ttc_sec:.8})) throw Error("Incorrect urgent TTC arbitration");
     return samples;
   });
   for (const [i, values] of energies.entries()) {

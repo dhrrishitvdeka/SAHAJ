@@ -14,7 +14,9 @@ CLASS_ALIASES = {
 
 
 class Tracker:
-    def __init__(self, model_dir: Path, extra_classes: dict[str, str] | None = None):
+    def __init__(
+        self, model_dir: Path, extra_classes: dict[str, str] | None = None, conf=0.1
+    ):
         import supervision as sv
 
         from ultralytics import YOLO
@@ -22,6 +24,7 @@ class Tracker:
         weights = model_dir / "yolo11n.pt"
         if not weights.is_file():
             raise FileNotFoundError("Run python scripts/download_models.py first.")
+        self.conf = conf
         self.model = YOLO(str(weights))
         self.classes = {}
         allowed = CLASS_ALIASES | (extra_classes or {})
@@ -37,7 +40,7 @@ class Tracker:
 
     def detect(self, frame):
         result = self.model.predict(
-            frame, classes=list(self.classes), conf=0.1, verbose=False
+            frame, classes=list(self.classes), conf=self.conf, verbose=False
         )[0]
         objects = self.tracker.update_with_detections(
             self.sv.Detections.from_ultralytics(result)

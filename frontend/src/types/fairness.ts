@@ -6,7 +6,7 @@ export interface TokenRow {
   payload_bytes: number;
 }
 export interface Decision {
-  verdict: "DEFENSIVE_EVASION" | "AVOIDABLE_RISK";
+  verdict: "DEFENSIVE_EVASION" | "AVOIDABLE_RISK" | "INSUFFICIENT_EVIDENCE";
   root_cause: string;
   driver_fault_score: number;
   defensive_skill_delta: number;
@@ -17,6 +17,7 @@ export interface Decision {
   latency_ms: number;
 }
 export interface Evidence {
+  duplicate_of?: string | null;
   event_id: string;
   receipt_sha256: string;
   codec: string;
@@ -26,6 +27,7 @@ export interface Evidence {
     gaze_on_road_pct_last_2s: number | null;
     new_lateral_track_entered_corridor: boolean;
     lead_vehicle_ttc_t_minus_2s: number | null;
+    trigger_provenance: string;
     trigger_source: string;
     trigger_ts_s: number;
     clip: string;

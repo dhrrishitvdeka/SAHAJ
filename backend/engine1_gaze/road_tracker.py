@@ -91,7 +91,9 @@ def flow_expands(previous, current, previous_box):
         return None
     h, w = previous.shape
     x1, y1, x2, y2 = np.clip(previous_box, [0, 0, 0, 0], [w, h, w, h]).astype(int)
-    if min(x2 - x1, y2 - y1) < 8:
+    dx, dy = round((x2 - x1) * 0.15), round((y2 - y1) * 0.15)
+    x1, x2, y1, y2 = x1 + dx, x2 - dx, y1 + dy, y2 - dy
+    if min(x2 - x1, y2 - y1) < 12:
         return None
     points = cv2.goodFeaturesToTrack(previous[y1:y2, x1:x2], 48, 0.015, 3)
     if points is None or len(points) < 4:

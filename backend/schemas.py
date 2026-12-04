@@ -35,6 +35,9 @@ class Movement(Contract):
 
 
 class Junction(Contract):
+    scale_verified: bool = False
+    timing_verified: bool = False
+    source_clock_note: str = ""
     image_points: Quad
     ground_points: Quad
     image_size: tuple[int, int]
@@ -63,7 +66,9 @@ class RoadTrack(Contract):
     bbox: Box
     azimuth_deg: float
     ttc_sec: float | None
-    state: Literal["CLEAR", "SEEN_SILENT", "UNSEEN_ALERT", "HARD_FLOOR_OVERRIDE"]
+    state: Literal[
+        "CLEAR", "TTC_UNAVAILABLE", "SEEN_SILENT", "UNSEEN_ALERT", "HARD_FLOOR_OVERRIDE"
+    ]
     dwell_seen_ms: float
 
 
@@ -72,6 +77,7 @@ class AudioCommand(Contract):
     track_id: int
     pan: float
     message: Literal["Watch Left", "Watch Right", "Watch Ahead"]
+    ttc_sec: float
     urgent: bool
 
 
@@ -80,8 +86,13 @@ class Engine1FramePayload(Contract):
     gaze: Gaze
     tracks: list[RoadTrack]
     audio_cmd: list[AudioCommand]
-    suppressed_silent_count: int
-    silence_ratio: float
+    closed_episodes: int
+    zero_cue_episodes: int
+    ever_attended_episodes: int
+    urgent_escalations: int
+    baseline_cues: int
+    sahaj_cues: int
+    cues_avoided: int
 
 
 class BevTrack(Contract):
@@ -103,6 +114,10 @@ class Lane(Contract):
 
 
 class PETEvent(Contract):
+    event_id: str | None = None
+    verified: bool = False
+    cell: tuple[int, int] | None = None
+    exit_a: float | None = None
     track_ids: tuple[int, int]
     classes: tuple[RoadClass, RoadClass]
     x_m: float
@@ -124,6 +139,8 @@ class Pressure(Contract):
 
 
 class Engine3FramePayload(Contract):
+    promoted_count: int = 0
+    unverified_candidates: int = 0
     timestamp: float
     junction: Junction
     tracks: list[BevTrack]

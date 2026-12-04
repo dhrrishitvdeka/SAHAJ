@@ -62,10 +62,10 @@ test("brake evidence updates an open Zen map and survives a verified MP4 replay"
     page.getByRole("button", { name: "Trigger harsh brake" }),
   ).toBeEnabled();
   await page.getByRole("button", { name: "Trigger harsh brake" }).click();
-  await expect(page.getByText("Coached · Avoidable risk")).toBeVisible({
+  await expect(page.getByText("Review · Insufficient evidence")).toBeVisible({
     timeout: 60000,
   });
-  await expect(city.getByText("Post-trip coaching")).toBeVisible();
+  await expect(city.getByText("Evidence review")).toBeVisible();
   await expect(city.getByText("1 active markers")).toBeVisible();
   await city.close();
 });

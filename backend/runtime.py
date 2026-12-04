@@ -34,6 +34,14 @@ class Channel:
         self.current_epoch = None
         self.on_epoch = on_epoch
 
+        self.viewers = 0
+
+    def viewer(self, delta):
+        with self.lock:
+            self.viewers += delta
+            if self.viewers == 0 and self.source and self.source.playing:
+                self.source.control(False)
+
     def control(self, path: Path | None, playing, seek):
         with self.lock:
             if path is not None and (
@@ -49,7 +57,8 @@ class Channel:
             if seek is not None:
                 self.clear()
             if isinstance(self.engine, Engine1) and playing is False:
-                self.engine.gate.memory.clear()
+                for idx in tuple(self.engine.gate.memory):
+                    self.engine.gate.close(idx)
                 self.recent_audio = ()
             self.source.control(playing, seek)
             if not self.worker or not self.worker.is_alive():

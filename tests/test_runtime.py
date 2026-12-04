@@ -86,3 +86,24 @@ def test_world_bus_concurrent_and_bounded():
     assert snap["version"] == 20 and len(snap["friction_tokens"]) == 7
     snap["friction_tokens"].clear()
     assert len(bus.snapshot()["friction_tokens"]) == 7
+
+
+def test_last_viewer_pauses_only_its_channel():
+    from unittest.mock import Mock
+
+    from backend.main import Station
+
+    s = Station()
+    a, b = s.channels["engine1"], s.channels["engine2"]
+    a.source, b.source = Mock(playing=True), Mock(playing=True)
+    try:
+        a.viewer(1)
+        a.viewer(1)
+        b.viewer(1)
+        a.viewer(-1)
+        a.source.control.assert_not_called()
+        a.viewer(-1)
+        a.source.control.assert_called_once_with(False)
+        b.source.control.assert_not_called()
+    finally:
+        s.close()

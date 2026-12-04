@@ -6,6 +6,13 @@ import { BevRadar, colors } from "./BevRadar";
 import type { Engine3Frame, JunctionResponse, Point } from "../types/sahaj";
 
 export function Stage3IcccBev() {
+  const [replay,setReplay] = useState<{event:{track_ids:number[],classes:string[],cell:number[],pet_sec:number,exit_a:number,timestamp:number,verified:boolean},frames:{image:string,timestamp:number}[]} | null>(null);
+  const [replayError,setReplayError] = useState("");
+  async function inspect(id:string) {
+    try {setReplay(await api("/api/engine3/conflict/"+id));setReplayError("");}
+    catch(e){setReplay(null);setReplayError(String(e));}
+  }
+
   const { data, connection } = useWebSocket<Engine3Frame>("/ws/engine3");
   const [info, setInfo] = useState<JunctionResponse | null>(null),
     [error, setError] = useState(""),
@@ -188,6 +195,7 @@ export function Stage3IcccBev() {
           <h2>
             Metric BEV <small>{data?.tracks?.length ?? 0} tracks</small>
           </h2>
+          {!(config?.scale_verified && config?.timing_verified) && <p>Scale &amp; clock unverified (playback-relative motion)</p>}
           {config && <BevRadar frame={data} config={config} />}
           <div className="legend">
             {Object.entries(colors).map(([key, color]) => (
@@ -230,13 +238,17 @@ export function Stage3IcccBev() {
         )}
       </div>
       <h2 className="outside">
-        Recent near misses <small>PET &lt; 1.5 s</small>
+        Conflict evidence replay <small>{data?.promoted_count ?? 0} promoted · {data?.unverified_candidates ?? 0} unverified candidates</small>
       </h2>
+      {replayError && <p role="alert">{replayError}</p>}
+      {replay && <article><h3>Cell {replay.event.cell.join(", ")} · tracks {replay.event.track_ids.join(" / ")}</h3>
+        <p>B entry {replay.event.timestamp.toFixed(3)} − A exit {replay.event.exit_a.toFixed(3)} = {replay.event.pet_sec.toFixed(3)} {replay.event.verified ? "s" : "playback s"}</p>
+        {replay.frames.map((f,i)=><figure key={i}><img src={f.image} alt={i ? "B entry frame" : "A exit frame"}/><figcaption>{replay.event.classes[i]} #{replay.event.track_ids[i]} · source frame {f.timestamp.toFixed(3)} s</figcaption></figure>)}</article>}
       {data?.pet_events?.length ? (
         <ul>
-          {data.pet_events.map((e) => (
-            <li key={e.timestamp + "-" + e.track_ids.join("-")}>
-              {e.classes.join(" × ")} · {e.pet_sec.toFixed(2)} s ·{" "}
+          {data.pet_events.slice(-12).map((e) => (
+            <li key={e.event_id}>
+              <button onClick={()=>inspect(e.event_id)}>{e.classes.join(" × ")} · {e.verified ? "verified PET < 1.5s" : "candidate"} · {e.pet_sec.toFixed(2)} {e.verified ? "s" : "playback s"}</button> ·{" "}
               {e.delta_psi_deg.toFixed(0)}°
             </li>
           ))}

@@ -11,6 +11,9 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Cause = Literal[
+    "animal_present",
+    "animal_intrusion",
+    "unknown",
     "crater_pothole_evasion",
     "pedestrian_dart_out",
     "sudden_cut_in",
@@ -21,7 +24,7 @@ Cause = Literal[
 
 class Decision(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
-    verdict: Literal["DEFENSIVE_EVASION", "AVOIDABLE_RISK"]
+    verdict: Literal["DEFENSIVE_EVASION", "AVOIDABLE_RISK", "INSUFFICIENT_EVIDENCE"]
     root_cause: Cause
     driver_fault_score: float = Field(ge=0, le=1)
     defensive_skill_delta: int = Field(ge=-15, le=15)
@@ -31,10 +34,26 @@ class Decision(BaseModel):
 
     @model_validator(mode="after")
     def consistent(self):
+        if self.verdict == "INSUFFICIENT_EVIDENCE":
+            if (
+                self.driver_fault_score
+                or self.defensive_skill_delta
+                or self.root_cause != "unknown"
+            ):
+                raise ValueError("Abstention requires neutral scoring")
+            return self
+        if self.root_cause == "unknown":
+            raise ValueError("An attributed verdict requires a cause")
         defensive = self.verdict == "DEFENSIVE_EVASION"
         if defensive != (
             self.root_cause
-            in {"pedestrian_dart_out", "crater_pothole_evasion", "sudden_cut_in"}
+            in {
+                "animal_present",
+                "animal_intrusion",
+                "pedestrian_dart_out",
+                "crater_pothole_evasion",
+                "sudden_cut_in",
+            }
         ):
             raise ValueError("Inconsistent verdict and cause")
         if defensive and (self.driver_fault_score or self.defensive_skill_delta < 0):
@@ -62,21 +81,38 @@ def obstacle_fraction(jpeg):
     return ratios
 
 
+def abstain():
+    return Decision(
+        verdict="INSUFFICIENT_EVIDENCE",
+        root_cause="unknown",
+        driver_fault_score=0.0,
+        defensive_skill_delta=0,
+        confidence=0.0,
+        evidence_summary="The road observations do not establish a cause for this event.",
+        coaching_note="Review retained for context. No score adjustment.",
+    )
+
+
+def distracted(f):
+    return (
+        f.get("paired_live_gaze") is True
+        and f.get("gaze_on_road_pct_last_2s") is not None
+        and f["gaze_on_road_pct_last_2s"] < 50
+    )
+
+
 def fallback(jpeg, f):
     areas = obstacle_fraction(jpeg)
     patch = areas[-1] > 0.045 and areas[-1] > areas[0] + 0.035
     lateral = f["new_lateral_track_entered_corridor"]
     ttc = f["lead_vehicle_ttc_t_minus_2s"]
-    gaze = f["gaze_on_road_pct_last_2s"]
-    defensive = bool(lateral or patch) and (ttc is None or ttc > 1.5)
+    defensive = bool(lateral or patch or f.get("animal_present")) and (
+        ttc is None or ttc > 1.5
+    )
     if defensive:
         lat_cls = f.get("lateral_class")
         cause = (
-            (
-                "pedestrian_dart_out"
-                if lat_cls == "person"
-                else "sudden_cut_in"
-            )
+            ("pedestrian_dart_out" if lat_cls == "person" else "sudden_cut_in")
             if lateral
             else "crater_pothole_evasion"
         )
@@ -85,12 +121,19 @@ def fallback(jpeg, f):
             if lateral
             else "A growing dark road patch across T-2s / T-1s / T-0s is consistent with an obstacle."
         )
+        if f.get("animal_present"):
+            cause = "animal_intrusion" if f.get("animal_crossed") else "animal_present"
+            evidence = (
+                "An animal crossed into the forward corridor."
+                if f.get("animal_crossed")
+                else "An animal was visible in the forward road view."
+            )
         coaching = "Leave clearance and recover speed gradually."
     else:
+        if not (distracted(f) or f.get("sustained_short_lead")):
+            return abstain()
         cause = (
-            "distracted_late_brake"
-            if gaze is not None and gaze < 50
-            else "open_sightline_tailgating"
+            "distracted_late_brake" if distracted(f) else "open_sightline_tailgating"
         )
         evidence = (
             "Short lead TTC across T-2s / T-1s / T-0s supports earlier braking."
@@ -98,16 +141,14 @@ def fallback(jpeg, f):
             else "The available observations across T-2s / T-1s / T-0s do not establish an external obstruction."
         )
         coaching = "Review the approach and allow extra following space."
-    strong = (
-        defensive or (ttc is not None and ttc < 2) or (gaze is not None and gaze < 50)
-    )
+    strong = defensive or f.get("sustained_short_lead") or distracted(f)
     confidence = 0.80 if lateral else (0.65 if strong else 0.2)
     return Decision(
         verdict="DEFENSIVE_EVASION" if defensive else "AVOIDABLE_RISK",
         root_cause=cause,
         driver_fault_score=0.0 if defensive or not strong else 0.55,
         defensive_skill_delta=15 if defensive else -3 if strong else 0,
-        evidence_summary=f"T-2s / T-1s / T-0s road-patch fractions: {areas[0]:.2f}, {areas[1]:.2f}, {areas[2]:.2f}. {evidence}",
+        evidence_summary=evidence,
         coaching_note=coaching,
         confidence=confidence,
     )
@@ -118,7 +159,7 @@ class CausalVLM:
         encoded = base64.b64encode(jpeg).decode()
         schema = Decision.model_json_schema()
         prompt = (
-            "Assess this dashcam event from three time-stamped road panels and telemetry. Null means unknown. Give a tentative binary verdict. Reference all three panels. Defensive events require zero fault. Uncertain coaching must carry zero delta. Facts: "
+            "Assess this dashcam event from three time-stamped road panels and telemetry. Null means unknown. Abstain with INSUFFICIENT_EVIDENCE and unknown cause when observations are insufficient. Reference all three panels. Defensive events require zero fault. Uncertain coaching must carry zero delta. Facts: "
             + json.dumps(f)
         )
         if gemini:
@@ -203,7 +244,36 @@ class CausalVLM:
             ):
                 pass
         mode = "LIVE_VLM" if decision else "OFFLINE_FALLBACK"
+        if (
+            decision
+            and decision.verdict == "DEFENSIVE_EVASION"
+            and not (
+                facts.get("new_lateral_track_entered_corridor")
+                or facts.get("animal_present")
+            )
+        ):
+            areas = obstacle_fraction(jpeg)
+            if not (areas[-1] > 0.045 and areas[-1] > areas[0] + 0.035):
+                decision = abstain()
         decision = decision or fallback(jpeg, facts)
+        if decision.verdict == "AVOIDABLE_RISK":
+            supported = (
+                distracted(facts)
+                if decision.root_cause == "distracted_late_brake"
+                else facts.get("sustained_short_lead")
+            )
+            if not supported:
+                decision = abstain()
+        if decision.root_cause in {"animal_present", "animal_intrusion"}:
+            if not facts.get("animal_present"):
+                decision = abstain()
+            elif not facts.get("animal_crossed"):
+                decision = decision.model_copy(
+                    update={
+                        "root_cause": "animal_present",
+                        "evidence_summary": "An animal is present; lateral entry was not established.",
+                    }
+                )
         return Verdict(
             **decision.model_dump(),
             inference_mode=mode,

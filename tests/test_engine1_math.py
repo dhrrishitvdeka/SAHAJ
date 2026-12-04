@@ -135,3 +135,36 @@ def test_scale_only_emergency_on_textureless_target():
     assert not estimates(3, 0, flow)
     assert not estimates(0.98, 43, flow)
     assert not estimates(0.98, 0, False)
+
+
+@pytest.mark.parametrize("scale,expected", [(1.07, True), (1.0, False)])
+def test_flow_inner_foreground_over_stationary_asphalt(scale, expected):
+    before = np.random.default_rng(52).integers(0, 255, (160, 160), dtype=np.uint8)
+    after = before.copy()
+    matrix = cv2.getRotationMatrix2D((80, 80), 0, scale)
+    warped = cv2.warpAffine(before, matrix, (160, 160))
+    after[40:120, 40:120] = warped[40:120, 40:120]
+    assert flow_expands(before, after, (25, 25, 135, 135)) is expected
+
+
+def test_closed_episode_shadow_and_lookaway():
+    gate = CausalGate()
+    for t in [0, 0.1, 0.2, 0.3]:
+        state, _, _ = gate.update(1, t, 0, 2, gaze(0))
+    assert state == "SEEN_SILENT"
+    assert gate.update(1, 0.4, 0, 2, gaze(40))[0] == "UNSEEN_ALERT"
+    gate.update(1, 0.5, 0, 0.7, gaze(0))
+    assert gate.update(1, 0.6, 0, None, gaze(0))[0] == "TTC_UNAVAILABLE"
+    for t in [0.61, 0.71, 0.81, 0.91, 1.91]:
+        gate.update(1, t, 0, 2, gaze(0))
+    assert gate.zero == 0
+    gate.close(1)
+    assert gate.metrics() == {
+        "closed_episodes": 2,
+        "zero_cue_episodes": 1,
+        "ever_attended_episodes": 2,
+        "urgent_escalations": 1,
+        "baseline_cues": 2,
+        "sahaj_cues": 2,
+        "cues_avoided": 0,
+    }

@@ -123,6 +123,7 @@ export function Tier3ZenMap() {
             </article>
             <article>
               <h2>Route comparison</h2>
+              {data.routes.markers.filter(m=>m.kind==="PET").map(m=><p key={m.id}>{m.label} · {m.location_source}</p>)}
               <div className="route-pair">
                 {(
                   [
