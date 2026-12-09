@@ -157,16 +157,14 @@ def fallback(jpeg, f):
             else "The available observations across T-2s / T-1s / T-0s do not establish an external obstruction."
         )
         coaching = "Review the approach and allow extra following space."
-    strong = defensive or f.get("sustained_short_lead") or distracted(f)
-    confidence = 0.80 if lateral else (0.65 if strong else 0.2)
     return Decision(
         verdict="DEFENSIVE_EVASION" if defensive else "AVOIDABLE_RISK",
         root_cause=cause,
-        driver_fault_score=0.0 if defensive or not strong else 0.55,
-        defensive_skill_delta=15 if defensive else -3 if strong else 0,
+        driver_fault_score=0.0 if defensive else 0.55,
+        defensive_skill_delta=15 if defensive else -3,
         evidence_summary=evidence,
         coaching_note=coaching,
-        confidence=confidence,
+        confidence=0.80 if lateral else 0.65,
     )
 
 

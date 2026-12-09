@@ -1,5 +1,4 @@
-import type { StreamStatus } from "./sahaj";
-export type Point = [number, number];
+import type { Point, StreamStatus } from "./sahaj";
 export interface TokenRow {
   id: number;
   raw_json: string;

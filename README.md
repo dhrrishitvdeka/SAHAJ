@@ -15,9 +15,9 @@ The console runs FastAPI, OpenCV, YOLO11n, ByteTrack and MediaPipe locally. A Re
 
 ## Verification snapshot
 
-The freeze run passed 54 Python tests, four headless Edge tests, the Vite build and Ruff. On the real dashcam clip, two of five annotated hazard windows had target matches. Both brake recordings stayed below the automatic trigger threshold. On the junction recording, the diagnostic found three virtual lanes and promoted 60 crossing candidates in 39 playback seconds. These counts describe one recording and its example calibration.
+The Python suite passed 58 tests. The freeze run also passed four headless Edge tests, the Vite build and Ruff. On the real dashcam clip, two of five annotated hazard windows had target matches. Both brake recordings stayed below the automatic trigger threshold. On the junction recording, the diagnostic found three virtual lanes and promoted 60 crossing candidates in 39 playback seconds. These counts describe one recording and its example calibration.
 
-Run `.\.venv\Scripts\python.exe scripts/diagnose_real_clips.py` from the project root after installing the models and supplying the four recordings. Read the per-window results even when the command exits successfully.
+Run `.\.venv\Scripts\python.exe scripts/diagnose_real_clips.py` from the project root after installing the models and placing the four recordings and their annotated `MANIFEST.json` in `data/clips/`. The diagnostic uses the manifest to score the dashcam hazard windows and writes brake contact sheets to `.cache/`. Read the per-window results even when the command exits successfully.
 
 ## Windows setup
 
@@ -103,7 +103,7 @@ The recordings have no supplied GPS. Engine 2 uses a labeled fixed demo anchor o
 
 | Endpoint | Operation |
 | --- | --- |
-| `GET /api/clips` | List local video filenames |
+| `GET /api/clips` | List local video filenames and any brake-trigger presets from the clip manifest |
 | `POST /api/engine1/playback`, `POST /api/engine3/playback` | Set any of `clip`, `playing`, `seek_sec` and, for Engine 3, `junction` |
 | `POST /api/engine1/calibrate` | Begin collecting the next second of observed center gaze |
 | `GET /api/engine3/config` | Return the current calibration and available junction IDs |

@@ -29,7 +29,6 @@ class Channel:
         self.packet = {}
         self.image = None
         self.error = None
-        self.sequence = 0
         self.recent_audio = ()
         self.current_epoch = None
         self.on_epoch = on_epoch
@@ -72,7 +71,6 @@ class Channel:
         self.engine.reset()
         self.recent_audio = ()
         self.packet, self.image, self.error, self.current_epoch = {}, None, None, None
-        self.sequence += 1
 
     def _run(self):
         source, seq = None, -1
@@ -117,7 +115,6 @@ class Channel:
                                 (now, cmd) for cmd in self.packet["audio_cmd"]
                             )
                     self.image = jpeg(image)
-                    self.sequence += 1
                 except Exception as exc:
                     logger.exception("Frame processing failed for %s", self.clip)
                     self.error = f"{type(exc).__name__}: {exc}"

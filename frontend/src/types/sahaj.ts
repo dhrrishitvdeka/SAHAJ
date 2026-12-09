@@ -148,12 +148,3 @@ export interface PlaybackRequest {
   junction?: string;
 }
 
-export const classLabel = {
-  person: "Person",
-  bicycle: "Bicycle",
-  car: "Car",
-  motorcycle: "Motorcycle",
-  bus: "Bus",
-  truck: "Truck",
-  auto_rickshaw: "Auto-rickshaw",
-} satisfies Record<RoadClass, string>;

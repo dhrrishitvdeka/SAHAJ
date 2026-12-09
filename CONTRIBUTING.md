@@ -11,4 +11,6 @@ npm.cmd run build
 npx.cmd playwright test --reporter=list
 ```
 
+The browser suite recreates its synthetic recordings and test receipts in `tests/.generated/`. Playwright writes its results to `frontend/test-results/`, and the frontend build regenerates `frontend/dist/`. These directories can be cleared after verification. The application stores local footage in `data/clips/`, model weights in `models/`, and saved review evidence in `runtime/disputes/`.
+
 Keep local recordings, downloaded weights, credentials and generated dispute clips out of commits. Preserve license notices when using third-party material and identify its source in the pull request. Contributions of original code use the project's [AGPL-3.0-only license](LICENSE). Report sensitive issues through the [security policy](SECURITY.md).

@@ -14,7 +14,7 @@ class ScaleTTC:
     """Fit inverse image scale over a short baseline to resist box-edge jitter."""
 
     def __init__(self):
-        self.history = deque(maxlen=40)
+        self.history = deque(maxlen=240)
         self.s = self.ds = None
         self.ttc = self.last_time = None
         self.growing = 0

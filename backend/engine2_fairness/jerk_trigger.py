@@ -16,6 +16,7 @@ class JerkTrigger:
         self._raw_buf: deque[float] = deque(maxlen=self.smooth_window)
 
     def update(self, frame, t):
+        previous_value = self.value
         gray = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (320, 180))
         dt = t - self.t if self.t is not None else 0
         if self.prev is not None and 0 < dt <= 0.5:
@@ -49,7 +50,7 @@ class JerkTrigger:
             self.expansion, self.value = None, 0.0
             self._raw_buf.clear()
         self.prev, self.t = gray, t
-        fire = self.value >= 0.40 and t - self.last_trigger >= 4
+        fire = previous_value < 0.40 <= self.value and t - self.last_trigger >= 4
         if fire:
             self.last_trigger = t
         return self.value, fire

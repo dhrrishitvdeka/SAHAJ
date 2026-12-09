@@ -57,8 +57,9 @@ def evidence_window(path, t, buffer):
 
 
 class Engine2:
-    def __init__(self, models, locker_root, bus, gaze):
-        self.models, self.bus, self.gaze = models, bus, gaze
+    def __init__(self, models, locker_root, bus, gaze=None):
+        # Older callers pass a cabin gaze callback. Recorded reviews use clip evidence.
+        self.models, self.bus = models, bus
         self.locker = DisputeLocker(locker_root)
         self.vlm = CausalVLM()
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dispute")
@@ -86,7 +87,7 @@ class Engine2:
     def frame(self, frame, t):
         proxy_frame = cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA)
         value, fire = self.trigger.update(proxy_frame, t)
-        self.ring.append(t, proxy_frame, {"g": value, "gaze_on_road": None})
+        self.ring.append(t, proxy_frame, {"g": value})
         self.last_ts = t
         self.wave = (self.wave + [{"t": t, "g": round(value, 3)}])[-120:]
         if fire:
@@ -94,9 +95,9 @@ class Engine2:
         return frame, {"timestamp": t, "decel_g_equiv": value, "waveform": self.wave}
 
     def start(self, t=None, manual=True):
-        if self.path is None or self.last_ts is None:
-            raise ValueError("Play a clip before triggering")
         t = self.last_ts if t is None else t
+        if self.path is None or t is None:
+            raise ValueError("Play a clip before triggering")
         key = (self.path.name, round(t))
         with self.lock:
             if self.job and not self.job.done():
@@ -108,7 +109,7 @@ class Engine2:
             self.started.append(key)
             self.problem = None
             eid = uuid4().hex
-            self.trigger.last_trigger = self.last_ts
+            self.trigger.last_trigger = self.last_ts if self.last_ts is not None else t
             self.job = self.pool.submit(
                 self._process,
                 eid,
@@ -164,8 +165,11 @@ class Engine2:
                     if tr["cls"] in {"cow", "dog"}:
                         animal_crossed = True
                 idx = tr["track_id"]
+                is_vehicle = tr["cls"] in {
+                    "car", "bus", "truck", "motorcycle", "auto_rickshaw"
+                }
                 short = (
-                    tr["cls"] in {"car", "bus", "truck", "motorcycle", "auto_rickshaw"}
+                    is_vehicle
                     and t - 2.2 <= s.ts <= t - 0.5
                     and abs(a) <= 15
                     and tr["ttc_sec"] is not None
@@ -184,7 +188,8 @@ class Engine2:
                     chosen = "cow" if "cow" in (prev_cls, tr["cls"]) else tr["cls"]
                     animal_hits[tid] = (prev_cnt + 1, chosen)
                 if (
-                    abs(s.ts - (t - 2)) <= 0.1
+                    is_vehicle
+                    and abs(s.ts - (t - 2)) <= 0.1
                     and abs(a) <= 15
                     and tr["ttc_sec"] is not None
                 ):

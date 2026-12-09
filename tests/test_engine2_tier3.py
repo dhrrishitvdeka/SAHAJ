@@ -1,6 +1,8 @@
 import asyncio
 import json
 from time import perf_counter
+from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import uuid4
 
 import cv2
@@ -15,7 +17,7 @@ from backend.engine2_fairness.dispute_locker import DisputeLocker, canonical
 from backend.engine2_fairness.friction import FrictionToken
 from backend.engine2_fairness.jerk_trigger import JerkTrigger
 from backend.engine2_fairness.ring_buffer import RingBuffer, Sample
-from backend.engine2_fairness.service import evidence_window
+from backend.engine2_fairness.service import Engine2, evidence_window
 from backend.tier3_loop.world_state import WorldState
 from backend.tier3_loop.zen_router import DEMO_BRAKE, ZenRouter
 
@@ -168,6 +170,72 @@ def test_optical_flow_threshold_and_refractory():
     assert len(fires) == 2 and fires[1] - fires[0] >= 4
 
 
+def test_sustained_brake_fires_once_until_rearmed(monkeypatch):
+    frame = np.zeros((180, 320, 3), np.uint8)
+    flow = np.zeros((180, 320, 2), np.float32)
+    monkeypatch.setattr(cv2, "calcOpticalFlowFarneback", lambda *args: flow)
+    detector = JerkTrigger(smooth_window=5)
+    flow[12:75, :, 1] = -5
+    fires = [detector.update(frame, i / 30)[1] for i in range(161)]
+    assert sum(fires) == 1 and fires[1]
+
+    flow.fill(0)
+    for i in range(161, 171):
+        value, fire = detector.update(frame, i / 30)
+        assert not fire
+    assert value < 0.40
+    flow[12:75, :, 1] = -5
+    assert sum(detector.update(frame, i / 30)[1] for i in range(171, 181)) == 1
+
+
+def test_central_dog_does_not_supply_lead_vehicle_ttc(tmp_path):
+    engine = Engine2(tmp_path, tmp_path, WorldState(), None)
+    dog = {
+        "track_id": 1,
+        "cls": "dog",
+        "azimuth_deg": 0,
+        "bbox": (290, 200, 350, 280),
+        "ttc_sec": 1.2,
+    }
+    engine.road = Mock()
+    engine.road.road.return_value = (None, {"tracks": [dog]})
+    frame = road_frame(0, False)
+    samples = [Sample(i / 30, frame, {"g": 0.03}) for i in range(76)]
+    try:
+        telemetry = engine.facts(samples, samples, 2.5)
+        assert telemetry["peak_decel_g"] == 0.03
+        assert telemetry["animal_present"] is True
+        assert telemetry["lead_vehicle_ttc_t_minus_2s"] is None
+        verdict = engine.vlm.classify(sheet(False), telemetry)
+        assert verdict.verdict == "DEFENSIVE_EVASION"
+        assert verdict.root_cause == "animal_present"
+    finally:
+        engine.close()
+
+
+def test_explicit_trigger_immediately_after_seek(tmp_path):
+    engine = Engine2(tmp_path, tmp_path / "locked", WorldState(), None)
+    engine.path = tmp_path / "road.mp4"
+    write_brake(engine.path, False)
+    engine.road = Mock()
+    engine.road.road.return_value = (None, {"tracks": []})
+    try:
+        engine.frame(road_frame(1, False), 1.0)
+        engine.reset()  # A seek clears the buffer before the next decoded frame.
+        with pytest.raises(ValueError, match="Play a clip before triggering"):
+            engine.start()
+        event_id = engine.start(3.0)
+        engine.job.result(timeout=30)
+        assert engine.problem is None
+        assert engine.latest["event_id"] == event_id
+        telemetry = engine.latest["telemetry"]
+        assert telemetry["trigger_ts_s"] == 3.0
+        assert telemetry["trigger_provenance"] == "manual_reconstructed"
+        assert engine.locker.verify(event_id)["valid"]
+    finally:
+        engine.close()
+
+
 def test_provider_wall_clock_timeout(monkeypatch):
     async def stalled(*args):
         await asyncio.sleep(20)
@@ -285,10 +353,6 @@ def test_hotspot_aggregation():
 
 
 def test_receipt_original_waveform(tmp_path):
-    from types import SimpleNamespace
-
-    from backend.engine2_fairness.service import Engine2
-
     e = Engine2(tmp_path, tmp_path, WorldState(), lambda: None)
     e.road = SimpleNamespace(
         reset=lambda: None, close=lambda: None, road=lambda *a: (None, {"tracks": []})
@@ -317,10 +381,6 @@ def test_receipt_original_waveform(tmp_path):
     ],
 )
 def test_signed_trigger_provenance(tmp_path, manual, buffered, provenance):
-    from types import SimpleNamespace
-
-    from backend.engine2_fairness.service import Engine2
-
     path = tmp_path / "drive.mp4"
     write_brake(path, False)
     engine = Engine2(tmp_path, tmp_path / "locked", WorldState(), lambda: None)

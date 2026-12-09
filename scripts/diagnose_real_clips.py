@@ -2,7 +2,7 @@ import json
 import sys
 import tempfile
 from collections import Counter, defaultdict
-from math import atan2, degrees, hypot, sqrt
+from math import atan2, degrees, hypot
 from pathlib import Path
 from time import time
 
@@ -18,11 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from backend.engine1_gaze.road_tracker import flow_expands
 from backend.engine1_gaze.service import Engine1
-from backend.engine2_fairness.causal_vlm import CausalVLM
 from backend.engine2_fairness.contact_sheet import contact_sheet
-from backend.engine2_fairness.dispute_locker import DisputeLocker
 from backend.engine2_fairness.friction import FrictionToken
 from backend.engine2_fairness.jerk_trigger import JerkTrigger
 from backend.engine2_fairness.ring_buffer import RingBuffer
@@ -110,28 +107,18 @@ def diagnose_engine1():
     off_path = []
     try:
         for _, t, frame in read_video_frames(clip_path):
-            prev_gray = e1.previous
-            prev_boxes = dict(e1.boxes)
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
             _, data = e1.road(frame, t)
             for tr in data["tracks"]:
                 tid = tr["track_id"]
                 ttc = tr["ttc_sec"]
-                x1, y1, x2, y2 = tr["bbox"]
-                scale = sqrt(max(1.0, x2 - x1) * max(1.0, y2 - y1))
-                exp = flow_expands(prev_gray, gray, prev_boxes.get(tid))
                 rec = {
                     "bbox": tr["bbox"],
                     "t": t,
-                    "track_id": tid,
                     "cls": tr["cls"],
                     "ttc": ttc,
                     "bearing": tr["azimuth_deg"],
-                    "scale": scale,
-                    "flow_expands": exp,
-                    "state": tr["state"],
                 }
-                if ttc is not None and (ttc <= 2.8 or ttc < 0.9):
+                if ttc is not None and ttc <= 2.8:
                     episodes[tid].append(rec)
                     # At 23 s the white vehicle is beyond the left median.
                     if abs(t - 23) <= 0.12 and match_box(
@@ -144,7 +131,7 @@ def diagnose_engine1():
     finally:
         e1.close()
 
-    print("\nHazard episodes (ttc_sec <= 2.8 or < 0.9) grouped by track_id:")
+    print("\nHazard episodes (ttc_sec <= 2.8) grouped by track_id:")
     print(
         f"{'track_id':>8}  {'cls':<14}  {'t_start_s':>9}  {'t_end_s':>7}  {'min_ttc_s':>9}  {'mean_bearing_deg':>16}  {'frames':>6}"
     )
@@ -234,10 +221,7 @@ def diagnose_engine2():
         bus = WorldState()
         router = ZenRouter()
         before_routes = router.routes(bus.snapshot())
-        locker = DisputeLocker(Path(tmpdir))
-        e1 = Engine1(ROOT / "models")
-        e2 = Engine2(ROOT / "models", Path(tmpdir), bus, e1.gaze)
-        vlm = CausalVLM()
+        e2 = Engine2(ROOT / "models", Path(tmpdir), bus)
         try:
             for spec in specs:
                 path = ROOT / "data/clips" / spec["name"]
@@ -251,7 +235,7 @@ def diagnose_engine2():
                     val, fire = trig.update(
                         cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA), t
                     )
-                    rb.append(t, frame, {"g": val, "gaze_on_road": None})
+                    rb.append(t, frame, {"g": val})
                     series.append((t, val))
                     if fire:
                         fires.append((t, val))
@@ -295,7 +279,7 @@ def diagnose_engine2():
                 jpeg = contact_sheet(evidence.extract_keyframes(t_trig))
                 spec["sheet_out"].write_bytes(jpeg)
                 facts = e2.facts(samples, buf_at_t, t_trig)
-                verdict = vlm.classify(jpeg, facts)
+                verdict = e2.vlm.classify(jpeg, facts)
 
                 eid = f"diag_{spec['name'].split('_')[0]}"
                 telemetry = dict(
@@ -306,14 +290,14 @@ def diagnose_engine2():
                     first_source_s=samples[0].ts,
                     last_source_s=samples[-1].ts,
                 )
-                meta = locker.save(
+                meta = e2.locker.save(
                     eid,
                     [s.frame for s in samples],
                     jpeg,
                     telemetry,
                     verdict.model_dump(),
                 )
-                verify_res = locker.verify(eid)
+                verify_res = e2.locker.verify(eid)
 
                 tok = (
                     FrictionToken.make(
@@ -347,7 +331,6 @@ def diagnose_engine2():
                 )
         finally:
             e2.close()
-            e1.close()
 
 
 def sector_name(deg: float) -> str:

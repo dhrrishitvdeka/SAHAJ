@@ -18,7 +18,6 @@ class Tracker:
         self, model_dir: Path, extra_classes: dict[str, str] | None = None, conf=0.1
     ):
         import supervision as sv
-
         from ultralytics import YOLO
 
         weights = model_dir / "yolo11n.pt"

@@ -25,6 +25,17 @@ def test_noisy_constant_closing_speed():
     np.testing.assert_allclose(estimates, truth, rtol=0.15)
 
 
+def test_closing_ttc_at_high_frame_rates():
+    for fps in (90, 120):
+        tracker = ScaleTTC()
+        for i in range(fps + 1):
+            t = i / fps
+            side = 40 / (2 - t)
+            ttc = tracker.update((0, 0, side, side), t, 0, True)
+            if t >= 0.65:
+                assert ttc == pytest.approx(2 - t, rel=0.1)
+
+
 def test_flow_and_zone():
     rng = np.random.default_rng(4)
     frame = rng.integers(0, 255, (160, 160), dtype=np.uint8)

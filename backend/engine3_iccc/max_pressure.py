@@ -2,20 +2,6 @@ import cv2
 import numpy as np
 
 
-def occupancy(points, tracks):
-    polygon = np.asarray(points, dtype=np.float32)
-    area = cv2.contourArea(polygon)
-    if area <= 1e-8:
-        raise ValueError("Occupancy polygon has zero area")
-    used = sum(
-        v["footprint_l_m"] * v["footprint_w_m"]
-        for v in tracks
-        if v["cls"] != "person"
-        and cv2.pointPolygonTest(polygon, (v["x_m"], v["y_m"]), False) >= 0
-    )
-    return min(1.0, used / area)
-
-
 def pressures(config, tracks):
     zones = [
         (group, name, np.asarray(poly, np.float32))

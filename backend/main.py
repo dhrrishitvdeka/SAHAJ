@@ -91,12 +91,11 @@ class Station:
             k: Junction.model_validate(v).model_dump(mode="json", exclude_none=True)
             for k, v in json.loads(CONFIG.read_text()).items()
         }
-        self.clip_presets = _load_manifest_presets(CLIPS)
         self.junction = next(iter(self.configs))
         self.bus = WorldState()
         self.lock = RLock()
         engine1 = Engine1(ROOT / "models")
-        self.fairness = Engine2(ROOT / "models", DISPUTES, self.bus, engine1.gaze)
+        self.fairness = Engine2(ROOT / "models", DISPUTES, self.bus)
         self.router = ZenRouter()
         self.route_version = -1
         engine3 = Engine3(ROOT / "models", self.configs[self.junction], self.publish)

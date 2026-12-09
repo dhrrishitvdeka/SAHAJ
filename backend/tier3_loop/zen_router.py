@@ -41,8 +41,6 @@ class ZenRouter:
             h = rows[0]
             count = len(rows)
             verified = all(r.get("verified") for r in rows)
-            if h["pet_sec"] >= 1.5:
-                continue
             if h.get("lat") is not None and h.get("lng") is not None:
                 point = (h["lat"], h["lng"])
                 source = "junction calibration"
