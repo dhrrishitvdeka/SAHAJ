@@ -120,10 +120,10 @@ export function Stage2Fairness() {
               x2="400"
               y1={y(0.4)}
               y2={y(0.4)}
-              stroke="#ff4d6d"
+              stroke="#ef4444"
               strokeDasharray="5 4"
             />
-            <text x="4" y={y(0.4) - 4} fill="#ff8ca0" fontSize="11">
+            <text x="6" y={y(0.4) - 5} fill="#fca5a5" fontSize="10" fontFamily="IBM Plex Mono, monospace">
               0.40 proxy
             </text>
             <polyline
@@ -132,8 +132,8 @@ export function Stage2Fairness() {
                 .map((p) => (p.t - first) * 100 + "," + y(p.g))
                 .join(" ")}
               fill="none"
-              stroke="#10f0b2"
-              strokeWidth="2"
+              stroke="#f4f5f7"
+              strokeWidth="1.75"
             />
           </svg>
           <small className="note">Gaze source · Prerecorded clip (presenter webcam excluded from fault scoring)</small>

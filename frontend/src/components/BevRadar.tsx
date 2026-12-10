@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { Engine3Frame, Junction, Point, RoadClass } from "../types/sahaj";
 export const colors: Record<RoadClass, string> = {
-  person: "#ffd185",
-  bicycle: "#efb8f2",
-  motorcycle: "#b3a3ff",
-  auto_rickshaw: "#10f0b2",
-  car: "#7ccfff",
-  truck: "#ffa873",
-  bus: "#f8d56e",
+  person: "#fbbf24",
+  bicycle: "#c084fc",
+  motorcycle: "#818cf8",
+  auto_rickshaw: "#22c55e",
+  car: "#60a5fa",
+  truck: "#fb923c",
+  bus: "#facc15",
 };
 
 export function BevRadar({
@@ -31,8 +31,8 @@ export function BevRadar({
     const xs = bounds.map((p) => p[0]),
       ys = bounds.map((p) => p[1]);
     const minX = Math.min(...xs) - 3,
-      maxX = Math.max(...xs) + 3,
-      minY = Math.min(...ys) - 3,
+      maxX = Math.max(...xs) + 4,
+      minY = Math.min(...ys) - 5,
       maxY = Math.max(...ys) + 3;
     let id = 0;
     function draw(now: number) {
@@ -103,11 +103,11 @@ export function BevRadar({
       }
       for (const lane of frame?.lanes ?? []) {
         path(lane.points);
-        ctx.strokeStyle = "#10f0b226";
+        ctx.strokeStyle = "rgba(34, 197, 94, 0.14)";
         ctx.lineWidth = 2 * lane.half_width_m * k;
         ctx.stroke();
-        ctx.strokeStyle = "#10f0b2";
-        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = "#22c55e";
+        ctx.lineWidth = 1.4;
         ctx.setLineDash([6, 4]);
         ctx.stroke();
         ctx.setLineDash([]);
@@ -132,7 +132,7 @@ export function BevRadar({
           pulse = window.matchMedia("(prefers-reduced-motion: reduce)").matches
             ? 0
             : (now % 1000) / 1000;
-        ctx.strokeStyle = e.pet_sec < 0.9 ? "#ff4d6d" : "#ff9f43";
+        ctx.strokeStyle = e.pet_sec < 0.9 ? "#ef4444" : "#f59e0b";
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.arc(x, y, 7 + pulse * 7, 0, 2 * Math.PI);
@@ -151,7 +151,8 @@ export function BevRadar({
             "°",
         });
       }
-      ctx.fillStyle = "#8b95a6";
+      ctx.fillStyle = "#6f7582";
+      ctx.font = "11px IBM Plex Mono, monospace";
       ctx.textAlign = "left";
       ctx.fillText("Grid " + step + " m", 12, h - 12);
       if (frame?.pet_events?.length) id = requestAnimationFrame(draw);

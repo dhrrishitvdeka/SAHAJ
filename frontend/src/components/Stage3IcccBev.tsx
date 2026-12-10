@@ -122,9 +122,9 @@ export function Stage3IcccBev() {
               >
                 <polygon
                   points={points.map((v) => v.join(",")).join(" ")}
-                  fill="#00e5a31f"
-                  stroke="#00e5a3"
-                  strokeWidth="3"
+                  fill="rgba(244, 245, 247, 0.1)"
+                  stroke="#f4f5f7"
+                  strokeWidth="2.5"
                 />
                 {points.map(([x, y], i) => (
                   <g
@@ -136,7 +136,7 @@ export function Stage3IcccBev() {
                       );
                     }}
                   >
-                    <circle cx={x} cy={y} r={w * 0.019} fill="#00e5a3" />
+                    <circle cx={x} cy={y} r={w * 0.019} fill="#f4f5f7" />
                     <text
                       x={x}
                       y={y}

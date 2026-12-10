@@ -35,12 +35,12 @@ function Corridor({ routes }: { routes: Routes }) {
     const fast = routes.fastest_route,
       zen = routes.zen_route;
     L.polyline(fast.polyline, {
-      color: "#ff8a00",
-      weight: 8,
+      color: "#f59e0b",
+      weight: 7,
       opacity: 0.85,
     }).addTo(layer);
     L.polyline(zen.polyline, {
-      color: "#00e5a3",
+      color: "#22c55e",
       weight: 4,
       dashArray: "8 4",
     }).addTo(layer);
@@ -48,7 +48,7 @@ function Corridor({ routes }: { routes: Routes }) {
       [0, "IIT Bombay"],
       [fast.polyline.length - 1, "BKC"],
     ] as const) {
-      L.circleMarker(fast.polyline[i], { radius: 4, color: "#e8f4ff" })
+      L.circleMarker(fast.polyline[i], { radius: 4, color: "#f4f5f7" })
         .bindTooltip(name, { permanent: true })
         .addTo(layer);
     }
@@ -58,7 +58,7 @@ function Corridor({ routes }: { routes: Routes }) {
         pin.id + " · " + pin.label + " · " + pin.location_source;
       L.circleMarker([pin.lat, pin.lng], {
         radius: 7,
-        color: pin.kind === "PET" ? "#ff3b5c" : "#ffcf69",
+        color: pin.kind === "PET" ? "#ef4444" : "#f59e0b",
         fillOpacity: 0.85,
       })
         .bindTooltip(text)
@@ -163,8 +163,8 @@ export function Tier3ZenMap() {
               discount tier {data.discount_tier}
             </div>
             {data.phyd_ledger.length ? (
-              [...data.phyd_ledger].reverse().map((row) => (
-                <div key={row.event_id} className="evidence ledger-row">
+              [...data.phyd_ledger].reverse().map((row, idx) => (
+                <div key={`${row.event_id}-${idx}`} className="evidence ledger-row">
                   <h3>
                     {row.badge}
                     <small>

@@ -7,11 +7,11 @@ import type { Engine1Frame, Gaze, Hazard } from "../types/sahaj";
 
 function polar(deg: number, r: number) {
   const a = (deg * Math.PI) / 180;
-  return [180 + r * Math.sin(a), 150 - r * Math.cos(a)];
+  return [180 + r * Math.sin(a), 168 - r * Math.cos(a)];
 }
 function wedge(angle: number, half: number, r: number) {
   return (
-    "M180 150 L" +
+    "M180 168 L" +
     polar(angle - half, r).join(" ") +
     " A" +
     r +
@@ -26,7 +26,7 @@ function Radar({ gaze, tracks }: { gaze?: Gaze; tracks: Hazard[] }) {
   const angle = gaze?.fused_gaze_deg;
   return (
     <svg
-      viewBox="0 0 360 175"
+      viewBox="0 0 360 196"
       role="img"
       aria-label="Top-down gaze cone and hazard bearings"
     >
@@ -34,10 +34,10 @@ function Radar({ gaze, tracks }: { gaze?: Gaze; tracks: Hazard[] }) {
         <line
           key={a}
           x1="180"
-          y1="150"
-          x2={polar(a, 133)[0]}
-          y2={polar(a, 133)[1]}
-          stroke="rgba(255,255,255,0.1)"
+          y1="168"
+          x2={polar(a, 130)[0]}
+          y2={polar(a, 130)[1]}
+          stroke="rgba(255,255,255,0.09)"
         />
       ))}
       {[40, 80, 122].map((r) => (
@@ -54,14 +54,15 @@ function Radar({ gaze, tracks }: { gaze?: Gaze; tracks: Hazard[] }) {
             polar(80, r).join(" ")
           }
           fill="none"
-          stroke="rgba(255,255,255,0.15)"
+          stroke="rgba(255,255,255,0.14)"
         />
       ))}
       {angle != null && (
         <path
           d={wedge(angle, gaze!.adaptive_cone_deg, 122)}
-          fill="#10f0b224"
-          stroke="#10f0b2"
+          fill="rgba(34, 197, 94, 0.16)"
+          stroke="#22c55e"
+          strokeWidth="1.25"
         />
       )}
       {tracks
@@ -69,23 +70,24 @@ function Radar({ gaze, tracks }: { gaze?: Gaze; tracks: Hazard[] }) {
         .map((v) => (
           <path
             key={v.track_id}
-            d={wedge(v.azimuth_deg, 3, 95)}
-            fill={v.state === "HARD_FLOOR_OVERRIDE" ? "#ff4d6d" : "#ff9f43"}
+            d={wedge(v.azimuth_deg, 3, 98)}
+            fill={v.state === "HARD_FLOOR_OVERRIDE" ? "#ef4444" : "#f59e0b"}
           >
             <title>
               {v.cls} #{v.track_id} · {v.ttc_sec?.toFixed(2)} s
             </title>
           </path>
         ))}
-      <circle cx="180" cy="150" r="5" fill="#f3f5f8" />
+      <circle cx="180" cy="168" r="4" fill="#f4f5f7" />
       {["Left", "Ahead", "Right"].map((s, i) => (
         <text
           key={s}
-          x={[43, 180, 317][i]}
-          y={[157, 15, 157][i]}
+          x={[34, 180, 326][i]}
+          y={[174, 22, 174][i]}
           textAnchor="middle"
-          fill="#8b95a6"
+          fill="#6f7582"
           fontSize="10"
+          fontFamily="IBM Plex Mono, monospace"
         >
           {s}
         </text>
@@ -232,8 +234,14 @@ export function Stage1GazeGate({audio}: {audio: StereoAlert}) {
       <section className="metrics">
         <h3>Legacy ADAS vs. SAHAJ</h3>
         <div className="metrics-grid">
-          <div>Always-alert cues {data?.baseline_cues ?? 0} · SAHAJ cues {data?.sahaj_cues ?? 0} · Avoided {data?.cues_avoided ?? 0}</div>
-          <div>Zero-cue episodes {data?.zero_cue_episodes ?? 0} / {data?.closed_episodes ?? 0} closed · Ever attended {data?.ever_attended_episodes ?? 0} · Hard-floor episodes {data?.urgent_escalations ?? 0}</div>
+          <div>
+            <span className="metric-kicker">Alert suppression</span>
+            Always-alert cues {data?.baseline_cues ?? 0} · SAHAJ cues {data?.sahaj_cues ?? 0} · Avoided {data?.cues_avoided ?? 0}
+          </div>
+          <div>
+            <span className="metric-kicker">Episode breakdown</span>
+            Zero-cue episodes {data?.zero_cue_episodes ?? 0} / {data?.closed_episodes ?? 0} closed · Ever attended {data?.ever_attended_episodes ?? 0} · Hard-floor episodes {data?.urgent_escalations ?? 0}
+          </div>
           <div>
             <span>Last stereo pan</span>
             <div className="pan">
