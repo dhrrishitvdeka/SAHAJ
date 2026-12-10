@@ -39,8 +39,37 @@ export function Stage2Fairness() {
   const points = data?.waveform ?? [],
     last = points.at(-1)?.t ?? 0,
     first = Math.max(0, last - 4);
-  const scale = Math.max(1, ...points.map((p) => p.g)),
-    y = (g: number) => 100 - (g / scale) * 88;
+  const visible = points.filter((p) => p.t >= first);
+  const peakPoint = visible.reduce<(typeof visible)[number] | null>(
+    (best, p) => (!best || p.g > best.g ? p : best),
+    null,
+  );
+  const peak = peakPoint?.g ?? 0;
+  const current = data?.decel_g_equiv ?? 0;
+  const yMax =
+    peak >= 0.35
+      ? Math.ceil(Math.max(0.5, peak * 1.15) * 10) / 10
+      : peak >= 0.08
+        ? 0.45
+        : Math.max(0.06, Math.ceil(peak * 1.45 * 50) / 50);
+  const padL = 40,
+    padR = 428,
+    padT = 18,
+    padB = 110,
+    plotW = padR - padL,
+    plotH = padB - padT;
+  const x = (t: number) =>
+    padL + Math.max(0, Math.min(1, (t - first) / 4)) * plotW;
+  const y = (g: number) =>
+    padB - (Math.max(0, Math.min(g, yMax)) / yMax) * plotH;
+  const tracePts = visible.map((p) => `${x(p.t).toFixed(1)},${y(p.g).toFixed(1)}`);
+  const areaPath =
+    visible.length >= 2
+      ? `M ${x(visible[0].t).toFixed(1)},${padB} L ${tracePts.join(" L ")} L ${x(visible[visible.length - 1].t).toFixed(1)},${padB} Z`
+      : "";
+  const strokeColor =
+    current >= 0.4 ? "#ef4444" : current >= 0.02 ? "#22c55e" : "#f4f5f7";
+  const lastSample = visible.at(-1) ?? null;
   async function trigger() {
     busy(true);
     try {
@@ -107,34 +136,159 @@ export function Stage2Fairness() {
           />
           <h3>
             Visual braking waveform{" "}
-            <small>{(data?.decel_g_equiv ?? 0).toFixed(2)} visual brake proxy</small>
+            <small>
+              {current.toFixed(3)} proxy · peak {peak.toFixed(3)}
+            </small>
           </h3>
           <svg
             className="wave"
-            viewBox="0 0 400 110"
+            viewBox="0 0 440 132"
             role="img"
             aria-label="Optical-flow braking waveform and 0.40 proxy threshold"
           >
+            <defs>
+              <linearGradient id="wave-fill" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={strokeColor} stopOpacity="0.22" />
+                <stop offset="100%" stopColor={strokeColor} stopOpacity="0.01" />
+              </linearGradient>
+            </defs>
+            {[0, yMax / 2, yMax].map((tick, idx) => {
+              const py = y(tick);
+              return (
+                <g key={idx}>
+                  <line
+                    x1={padL}
+                    x2={padR}
+                    y1={py}
+                    y2={py}
+                    stroke={idx === 0 ? "rgba(255,255,255,0.14)" : "rgba(255,255,255,0.06)"}
+                  />
+                  <text
+                    x={padL - 6}
+                    y={py + 3}
+                    textAnchor="end"
+                    fill="#6f7582"
+                    fontSize="9"
+                    fontFamily="IBM Plex Mono, monospace"
+                  >
+                    {tick.toFixed(2)}
+                  </text>
+                </g>
+              );
+            })}
+            {[0, 1, 2, 3, 4].map((sec) => {
+              const px = padL + (sec / 4) * plotW;
+              return (
+                <g key={sec}>
+                  <line
+                    x1={px}
+                    x2={px}
+                    y1={padT}
+                    y2={padB}
+                    stroke="rgba(255,255,255,0.045)"
+                  />
+                  <text
+                    x={px}
+                    y={124}
+                    textAnchor={sec === 0 ? "start" : sec === 4 ? "end" : "middle"}
+                    fill="#6f7582"
+                    fontSize="9"
+                    fontFamily="IBM Plex Mono, monospace"
+                  >
+                    {sec === 4 ? "now" : `-${4 - sec}s`}
+                  </text>
+                </g>
+              );
+            })}
+            {yMax <= 0.15 && (
+              <g>
+                <line
+                  x1={padL}
+                  x2={padR}
+                  y1={y(0.02)}
+                  y2={y(0.02)}
+                  stroke="rgba(34, 197, 94, 0.42)"
+                  strokeDasharray="3 3"
+                />
+                <text
+                  x={padR - 2}
+                  y={y(0.02) - 4}
+                  textAnchor="end"
+                  fill="rgba(74, 222, 128, 0.8)"
+                  fontSize="8.5"
+                  fontFamily="IBM Plex Mono, monospace"
+                >
+                  0.020 evidence floor
+                </text>
+              </g>
+            )}
             <line
-              x1="0"
-              x2="400"
-              y1={y(0.4)}
-              y2={y(0.4)}
-              stroke="#ff4d6d"
+              x1={padL}
+              x2={padR}
+              y1={yMax >= 0.4 ? y(0.4) : padT}
+              y2={yMax >= 0.4 ? y(0.4) : padT}
+              stroke="rgba(239, 68, 68, 0.65)"
               strokeDasharray="5 4"
             />
-            <text x="4" y={y(0.4) - 4} fill="#ff8ca0" fontSize="11">
-              0.40 proxy
+            <text
+              x={padL + 4}
+              y={(yMax >= 0.4 ? y(0.4) : padT) - 4}
+              fill="#fca5a5"
+              fontSize="9"
+              fontFamily="IBM Plex Mono, monospace"
+            >
+              {yMax >= 0.4 ? "0.40 auto-trigger" : "0.40 auto-trigger ↑ (auto-zoomed)"}
             </text>
-            <polyline
-              points={points
-                .filter((p) => p.t >= first)
-                .map((p) => (p.t - first) * 100 + "," + y(p.g))
-                .join(" ")}
-              fill="none"
-              stroke="#10f0b2"
-              strokeWidth="2"
-            />
+            {areaPath && <path d={areaPath} fill="url(#wave-fill)" />}
+            {tracePts.length >= 2 && (
+              <polyline
+                points={tracePts.join(" ")}
+                fill="none"
+                stroke={strokeColor}
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            )}
+            {peakPoint && peak >= 0.005 && (
+              <g>
+                <circle
+                  cx={x(peakPoint.t)}
+                  cy={y(peakPoint.g)}
+                  r="2.6"
+                  fill="#0b0c0e"
+                  stroke="#f59e0b"
+                  strokeWidth="1.5"
+                />
+                <text
+                  x={Math.min(padR - 36, Math.max(padL + 36, x(peakPoint.t)))}
+                  y={Math.max(padT + 10, y(peakPoint.g) - 6)}
+                  textAnchor="middle"
+                  fill="#fcd34d"
+                  fontSize="8.5"
+                  fontFamily="IBM Plex Mono, monospace"
+                >
+                  {peakPoint.g.toFixed(3)}
+                </text>
+              </g>
+            )}
+            {lastSample && (
+              <g>
+                <circle
+                  cx={x(lastSample.t)}
+                  cy={y(lastSample.g)}
+                  r="5.5"
+                  fill={strokeColor}
+                  fillOpacity="0.18"
+                />
+                <circle
+                  cx={x(lastSample.t)}
+                  cy={y(lastSample.g)}
+                  r="2.5"
+                  fill={strokeColor}
+                />
+              </g>
+            )}
           </svg>
           <small className="note">Gaze source · Prerecorded clip (presenter webcam excluded from fault scoring)</small>
         </article>
@@ -149,24 +303,24 @@ export function Stage2Fairness() {
                 src={base + "/sheet"}
                 alt="Three dashcam frames submitted for review"
               />
-              <h3
-                className={
-                  v.verdict === "DEFENSIVE_EVASION" ? "green" : "orange"
-                }
-              >
-                {v.verdict === "DEFENSIVE_EVASION"
-                  ? (event.duplicate_of ? "Previously credited · Defensive evasion" : "Rewarded · Defensive evasion")
-                  : v.verdict === "INSUFFICIENT_EVIDENCE" ? "Review · Insufficient evidence" : "Coached · Avoidable risk"}
-              </h3>
-              <p>Legacy telematics (g-only) vs. SAHAJ Causal · A threshold-only policy flags braking without context. {v.verdict === "DEFENSIVE_EVASION" ? "Defensive action carries zero penalty." : v.verdict === "INSUFFICIENT_EVIDENCE" ? "Insufficient evidence carries zero penalty." : "Coaching requires observed evidence."}</p>
-              {event.duplicate_of && <p>Previously reviewed · {event.duplicate_of}</p>}
+              <div className="verdict-head">
+                <h3
+                  className={
+                    v.verdict === "DEFENSIVE_EVASION" ? "green" : "orange"
+                  }
+                >
+                  {v.verdict === "DEFENSIVE_EVASION"
+                    ? (event.duplicate_of ? "Previously credited · Defensive evasion" : "Rewarded · Defensive evasion")
+                    : v.verdict === "INSUFFICIENT_EVIDENCE" ? "Review · Insufficient evidence" : "Coached · Avoidable risk"}
+                </h3>
+                <small>
+                  {v.inference_mode} · {v.latency_ms} ms · {(v.confidence * 100).toFixed(0)}%
+                </small>
+              </div>
+              {event.duplicate_of && <p className="muted-line">Previously reviewed · {event.duplicate_of}</p>}
               <p>{v.evidence_summary}</p>
-              <p>{v.coaching_note}</p>
-              <small>
-                {v.inference_mode} · {v.latency_ms} ms · confidence{" "}
-                {v.confidence.toFixed(2)}
-              </small>
-              <dl>
+              <p className="muted-line">{v.coaching_note}</p>
+              <dl className="spec-grid">
                 {Object.entries({
                   Clip: f.clip,
                   Trigger:
@@ -237,11 +391,10 @@ export function Stage2Fairness() {
             {event.friction ? (
               <div className="evidence">
                 <pre>{event.friction.raw_json}</pre>
-                <span className="green">Zero PII · DPDP Aligned</span>
-                <p>
-                  Demo field policy · coarse location and five-minute time
-                  bucket.
-                </p>
+                <div className="token-meta">
+                  <span className="green">Zero PII · DPDP Aligned</span>
+                  <small>Coarse H3 cell · 5-min bucket</small>
+                </div>
               </div>
             ) : (
               <p className="empty">

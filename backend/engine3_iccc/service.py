@@ -56,7 +56,7 @@ class Engine3:
     def frame(self, frame, t):
         if self.tracker is None:
             self.tracker = Tracker(
-                self.model_dir, conf=0.22, imgsz=640, per_class=True
+                self.model_dir, conf=0.16, imgsz=640, per_class=True
             )
         tracks, active = [], set()
         display = frame.copy()

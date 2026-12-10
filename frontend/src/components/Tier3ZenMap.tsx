@@ -15,14 +15,23 @@ function Corridor({ routes }: { routes: Routes }) {
   useEffect(() => {
     const m = L.map(el.current!, { renderer: L.svg() });
     map.current = m;
+    let blocked = false;
     const tiles = L.tileLayer(
-      "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
-      { attribution: "© OpenStreetMap contributors · © CARTO", maxZoom: 19 },
+      "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+      { attribution: "© OpenStreetMap contributors", maxZoom: 19 },
     );
     tiles
       .on("tileerror", () => setOffline(true))
-      .on("tileload", () => setOffline(false))
+      .on("tileload", () => {
+        if (!blocked) setOffline(false);
+      })
       .addTo(m);
+    fetch("https://a.basemaps.cartocdn.com/dark_all/0/0/0.png", {
+      mode: "no-cors",
+    }).catch(() => {
+      blocked = true;
+      setOffline(true);
+    });
     return () => {
       m.remove();
       map.current = null;
@@ -35,12 +44,12 @@ function Corridor({ routes }: { routes: Routes }) {
     const fast = routes.fastest_route,
       zen = routes.zen_route;
     L.polyline(fast.polyline, {
-      color: "#ff8a00",
-      weight: 8,
+      color: "#f59e0b",
+      weight: 7,
       opacity: 0.85,
     }).addTo(layer);
     L.polyline(zen.polyline, {
-      color: "#00e5a3",
+      color: "#22c55e",
       weight: 4,
       dashArray: "8 4",
     }).addTo(layer);
@@ -48,7 +57,7 @@ function Corridor({ routes }: { routes: Routes }) {
       [0, "IIT Bombay"],
       [fast.polyline.length - 1, "BKC"],
     ] as const) {
-      L.circleMarker(fast.polyline[i], { radius: 4, color: "#e8f4ff" })
+      L.circleMarker(fast.polyline[i], { radius: 4, color: "#f4f5f7" })
         .bindTooltip(name, { permanent: true })
         .addTo(layer);
     }
@@ -58,7 +67,7 @@ function Corridor({ routes }: { routes: Routes }) {
         pin.id + " · " + pin.label + " · " + pin.location_source;
       L.circleMarker([pin.lat, pin.lng], {
         radius: 7,
-        color: pin.kind === "PET" ? "#ff3b5c" : "#ffcf69",
+        color: pin.kind === "PET" ? "#ef4444" : "#f59e0b",
         fillOpacity: 0.85,
       })
         .bindTooltip(text)
@@ -105,15 +114,12 @@ export function Tier3ZenMap() {
         title="Zen map & PHYD"
         subtitle="IIT Bombay Powai to Bandra Kurla Complex"
         connection={connection}
+        actions={<button onClick={reset}>Reset demo</button>}
       />
-      <div className="controls">
-        <span>Live corridor comparison</span>
-        <button onClick={reset}>Reset demo</button>
-      </div>
       {error && <p role="alert">{error}</p>}
       {data?.routes ? (
         <>
-          <section className="split">
+          <section className="split lower">
             <article>
               <h2>
                 Proactive blackspot map{" "}
@@ -123,33 +129,47 @@ export function Tier3ZenMap() {
             </article>
             <article>
               <h2>Route comparison</h2>
-              {data.routes.markers.filter(m=>m.kind==="PET").map(m=><p className="pet-summary" key={m.id}>{m.label} · {m.location_source}</p>)}
               <div className="route-pair">
                 {(
                   [
-                    ["Fastest route", data.routes.fastest_route],
-                    ["SAHAJ Zen route", data.routes.zen_route],
+                    ["Fastest route", data.routes.fastest_route, false],
+                    ["SAHAJ Zen route", data.routes.zen_route, true],
                   ] as const
-                ).map(([name, r]) => (
-                  <div className="evidence" key={name}>
-                    <h3
-                      className={name === "Fastest route" ? "orange" : "green"}
-                    >
-                      {name}
-                    </h3>
+                ).map(([name, r, isZen]) => (
+                  <div
+                    className={"evidence route-col" + (isZen ? " route-zen" : "")}
+                    key={name}
+                  >
+                    <h3 className={isZen ? "green" : "orange"}>{name}</h3>
                     <strong className="eta">{r.eta_min.toFixed(1)} min</strong>
-                    <p>
-                      Stress {r.stress_score} / 100 · Hazards hit{" "}
-                      {r.hazards.join(", ") || "none"}
+                    <div className="stress-meter">
+                      <div className="stress-head">
+                        <span>Stress</span>
+                        <b className={isZen ? "green" : r.stress_score >= 20 ? "orange" : ""}>
+                          {r.stress_score} / 100
+                        </b>
+                      </div>
+                      <div className="stress-track">
+                        <i
+                          className={isZen ? "bar-zen" : "bar-fast"}
+                          style={{ width: Math.min(100, r.stress_score) + "%" }}
+                        />
+                      </div>
+                    </div>
+                    <p className="route-hazards">
+                      Hazards hit{" "}
+                      <b>{r.hazards.join(", ") || "none"}</b>
                     </p>
-                    <small>{r.nodes.join(" → ")}</small>
+                    <small className="route-path">{r.nodes.join(" → ")}</small>
                   </div>
                 ))}
               </div>
-              <p className="empty">
-                Zen adds {data.routes.eta_delta_min.toFixed(1)} min · Avoids{" "}
-                {data.routes.avoided_hazards.join(", ") ||
-                  "no additional hazards"}
+              <p className="route-takeaway">
+                Zen adds <b>{data.routes.eta_delta_min.toFixed(1)} min</b> · Avoids{" "}
+                <b className={data.routes.avoided_hazards.length ? "green" : ""}>
+                  {data.routes.avoided_hazards.join(", ") ||
+                    "no additional hazards"}
+                </b>
               </p>
             </article>
           </section>
@@ -163,8 +183,8 @@ export function Tier3ZenMap() {
               discount tier {data.discount_tier}
             </div>
             {data.phyd_ledger.length ? (
-              [...data.phyd_ledger].reverse().map((row) => (
-                <div key={row.event_id} className="evidence ledger-row">
+              [...data.phyd_ledger].reverse().map((row, idx) => (
+                <div key={`${row.event_id}-${idx}`} className="evidence ledger-row">
                   <h3>
                     {row.badge}
                     <small>

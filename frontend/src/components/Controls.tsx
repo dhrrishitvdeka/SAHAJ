@@ -8,6 +8,13 @@ const DEFAULT_CLIPS: Record<string, string> = {
   engine3: "clip4_junction_a.mp4",
 };
 
+function fmtTime(sec: number | undefined) {
+  const s = Math.max(0, Math.floor(sec ?? 0));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${r.toString().padStart(2, "0")}`;
+}
+
 export function Controls({
   engine,
   frame,
@@ -68,38 +75,56 @@ export function Controls({
   return (
     <>
       <div className="controls">
-        <label>
-          Video clip
-          <select
-            value={frame?.clip ?? ""}
-            disabled={pending}
-            onChange={(e) => change({ clip: e.target.value, playing: true })}
+        <div className="controls-left">
+          <button
+            className="play-btn"
+            disabled={pending || !frame?.clip}
+            onClick={() =>
+              change({ clip: frame?.clip ?? undefined, playing: !frame?.playing })
+            }
           >
-            <option value="" disabled>
-              {clips.length ? "Select a clip" : "No clips available"}
-            </option>
-            {clips.map((c) => (
-              <option key={c} value={c}>
-                {engine === "engine2" && c === "clip2_defensive_brake.mp4"
-                  ? "Defensive evasion"
-                  : engine === "engine2" && c === "clip3_avoidable_risk.mp4"
-                    ? "Open highway brake (abstention)"
-                    : c}
+            {frame?.playing ? (
+              <>
+                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                  <rect x="1.5" y="1" width="2.5" height="8" fill="currentColor" />
+                  <rect x="6" y="1" width="2.5" height="8" fill="currentColor" />
+                </svg>
+                Pause
+              </>
+            ) : (
+              <>
+                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                  <path d="M2 1.2 8.8 5 2 8.8Z" fill="currentColor" />
+                </svg>
+                Play
+              </>
+            )}
+          </button>
+          <label className="clip-picker">
+            <span className="sr-only">Video clip</span>
+            <select
+              value={frame?.clip ?? ""}
+              disabled={pending}
+              onChange={(e) => change({ clip: e.target.value, playing: true })}
+            >
+              <option value="" disabled>
+                {clips.length ? "Select a clip" : "No clips available"}
               </option>
-            ))}
-          </select>
-        </label>
-        <button
-          disabled={pending || !frame?.clip}
-          onClick={() =>
-            change({ clip: frame?.clip ?? undefined, playing: !frame?.playing })
-          }
-        >
-          {frame?.playing ? "Ⅱ  Pause" : "▷  Play"}
-        </button>
+              {clips.map((c) => (
+                <option key={c} value={c}>
+                  {engine === "engine2" && c === "clip2_defensive_brake.mp4"
+                    ? "Defensive evasion"
+                    : engine === "engine2" && c === "clip3_avoidable_risk.mp4"
+                      ? "Open highway brake (abstention)"
+                      : c}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
         {Boolean(frame?.duration_sec) && (
-          <label className="seek">
-            Seek (s)
+          <div className="controls-scrub">
+            <span className="timecode">{fmtTime(frame?.position_sec)}</span>
             <input
               aria-label="Seek to second"
               type="range"
@@ -109,9 +134,10 @@ export function Controls({
               value={frame?.position_sec ?? 0}
               onChange={(e) => change({ seek_sec: Number(e.target.value) })}
             />
-          </label>
+            <span className="timecode">{fmtTime(frame?.duration_sec)}</span>
+          </div>
         )}
-        {children}
+        {children && <div className="controls-right">{children}</div>}
       </div>
       {error && <p role="alert">{error}</p>}
     </>
@@ -122,10 +148,12 @@ export function Heading({
   title,
   subtitle,
   connection,
+  actions,
 }: {
   title: string;
   subtitle: string;
   connection: string;
+  actions?: React.ReactNode;
 }) {
   return (
     <div className="heading">
@@ -133,14 +161,16 @@ export function Heading({
         <h1>{title}</h1>
         <p>{subtitle}</p>
       </div>
-      <span className={"connection " + connection}>
-        <i />
-        {connection === "online"
-          ? "Bus connected"
-          : connection === "connecting"
-            ? "Connecting"
-            : "Bus offline"}
-      </span>
+      <div className="heading-actions">
+        {actions}
+        <span className={"connection " + connection}>
+          {connection === "online"
+            ? "Bus connected"
+            : connection === "connecting"
+              ? "Connecting"
+              : "Bus offline"}
+        </span>
+      </div>
     </div>
   );
 }
