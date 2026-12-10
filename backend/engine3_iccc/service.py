@@ -35,7 +35,7 @@ class Engine3:
         self.metric_to_geo = geo @ np.linalg.inv(h) if geo is not None else None
         xs = [p[0] for p in config["ground_points"]]
         ys = [p[1] for p in config["ground_points"]]
-        self.roi_bounds = (min(xs) - 1.5, max(xs) + 1.5, min(ys) - 1.0, max(ys) + 1.5)
+        self.roi_bounds = (min(xs) - 2.5, max(xs) + 4.0, min(ys) - 4.5, max(ys) + 1.5)
         self.reset()
 
     def reset(self):
@@ -55,7 +55,9 @@ class Engine3:
 
     def frame(self, frame, t):
         if self.tracker is None:
-            self.tracker = Tracker(self.model_dir, conf=0.30)
+            self.tracker = Tracker(
+                self.model_dir, conf=0.22, imgsz=640, per_class=True
+            )
         tracks, active = [], set()
         display = frame.copy()
         w, h = self.config["image_size"]
@@ -132,7 +134,7 @@ class Engine3:
                 for obs in observations:
                     obs["snapshot"] = snapshot
         for event in self.pet.update(observations, t):
-            first, second = event.pop("_frames")
+            frames = event.pop("_frames", None)
             eid = uuid4().hex
             event.update(
                 event_id=eid,
@@ -141,9 +143,11 @@ class Engine3:
                     and self.config.get("timing_verified")
                 ),
             )
-            self.evidence[eid] = (dict(event), first, second)
-            if len(self.evidence) > 24:
-                self.evidence.popitem(last=False)
+            if frames is not None:
+                first, second = frames
+                self.evidence[eid] = (dict(event), first, second)
+                if len(self.evidence) > 24:
+                    self.evidence.popitem(last=False)
             self.promoted_count += 1
             if self.metric_to_geo is not None:
                 event["lat"], event["lng"] = project(

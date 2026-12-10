@@ -1,12 +1,13 @@
 import logging
 from pathlib import Path
-from threading import Event, RLock, Thread
+from threading import Condition, Event, RLock, Thread
 from time import monotonic
 
 import cv2
 
 from .engine1_gaze.service import Engine1
-from .video_source import VideoSource
+from .engine3_iccc.service import Engine3
+from .video_source import Frame, VideoSource
 
 logger = logging.getLogger(__name__)
 
@@ -16,6 +17,143 @@ def jpeg(frame):
     if not ok:
         raise ValueError("JPEG encoding failed")
     return encoded.tobytes()
+
+
+class SequentialVideoSource:
+    """One capture owner for prerecorded clips, delivering every frame sequentially."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.cv = Condition()
+        self.latest_frame = None
+        self.playing = True
+        self.pending_seek = None
+        self.duration = 0.0
+        self.error = None
+        self.epoch = self.sequence = self.consumed_seq = 0
+        self.stopped = False
+        self.thread = Thread(
+            target=self._run, daemon=True, name=f"capture-seq-{path.name}"
+        )
+        self.thread.start()
+
+    def control(self, playing=None, seek=None):
+        with self.cv:
+            if seek is not None:
+                self.epoch += 1
+                self.pending_seek = seek
+                self.latest_frame = None
+            if playing is not None:
+                self.playing = playing
+            self.cv.notify_all()
+
+    def read(self, after):
+        with self.cv:
+            if after > self.consumed_seq:
+                self.consumed_seq = after
+                self.cv.notify_all()
+            self.cv.wait_for(
+                lambda: (
+                    self.stopped
+                    or self.error
+                    or (self.latest_frame and self.latest_frame.sequence > after)
+                ),
+                timeout=0.2,
+            )
+            return (
+                self.latest_frame
+                if self.latest_frame and self.latest_frame.sequence > after
+                else None
+            )
+
+    def close(self):
+        with self.cv:
+            self.stopped = True
+            self.cv.notify_all()
+        self.thread.join(timeout=3.0)
+
+    def _run(self):
+        cap = None
+        try:
+            cap = cv2.VideoCapture(str(self.path))
+            if not cap.isOpened():
+                raise OSError(f"Cannot open {self.path.name}")
+            fps = cap.get(cv2.CAP_PROP_FPS)
+            fps = fps if 0 < fps <= 240 else 30.0
+            count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+            self.duration = count / fps
+            frame_idx = 0
+            deadline = monotonic()
+            while True:
+                with self.cv:
+                    waiting = not self.playing and self.pending_seek is None
+                    self.cv.wait_for(
+                        lambda: (
+                            self.stopped
+                            or self.pending_seek is not None
+                            or (self.playing and self.consumed_seq >= self.sequence)
+                        )
+                    )
+                    if self.stopped:
+                        break
+                    seek, self.pending_seek = self.pending_seek, None
+                    epoch = self.epoch
+                if waiting or seek is not None:
+                    deadline = monotonic()
+                elif monotonic() < deadline:
+                    with self.cv:
+                        self.cv.wait_for(
+                            lambda: (
+                                self.stopped
+                                or self.pending_seek is not None
+                                or not self.playing
+                            ),
+                            timeout=max(0.0, deadline - monotonic()),
+                        )
+                        if self.stopped:
+                            break
+                        if self.pending_seek is not None or not self.playing:
+                            continue
+                if seek is not None:
+                    target = min(max(0, round(seek * fps)), max(0, count - 1))
+                    cap.set(cv2.CAP_PROP_POS_FRAMES, target)
+                    ok, frame = cap.read()
+                    if not ok:
+                        raise OSError("Capture stopped delivering frames")
+                    pos = cap.get(cv2.CAP_PROP_POS_FRAMES)
+                    idx = max(0, int(round(pos)) - 1) if pos > 0 else target
+                    stamp = idx / fps
+                    frame_idx = idx + 1
+                else:
+                    ok, frame = cap.read()
+                    if not ok:
+                        cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                        ok, frame = cap.read()
+                        if not ok:
+                            raise OSError("Capture stopped delivering frames")
+                        with self.cv:
+                            if self.epoch != epoch:
+                                continue
+                            self.epoch += 1
+                            epoch = self.epoch
+                        frame_idx = 0
+                    stamp = frame_idx / fps
+                    frame_idx += 1
+                with self.cv:
+                    if epoch != self.epoch or self.stopped:
+                        continue
+                    self.sequence += 1
+                    self.latest_frame = Frame(self.sequence, epoch, stamp, frame)
+                    self.cv.notify_all()
+                deadline = max(monotonic(), deadline) + 1 / fps
+        except (OSError, cv2.error, ValueError) as exc:
+            with self.cv:
+                self.error = str(exc)
+                self.latest_frame = None
+                self.cv.notify_all()
+        finally:
+            if cap is not None:
+                cap.release()
 
 
 class Channel:
@@ -48,7 +186,11 @@ class Channel:
             ):
                 if self.source:
                     self.source.close()
-                self.source = VideoSource(path)
+                self.source = (
+                    SequentialVideoSource(path)
+                    if isinstance(self.engine, Engine3)
+                    else VideoSource(path)
+                )
                 self.clip = path.name
                 self.clear()
             if self.source is None:
@@ -78,6 +220,7 @@ class Channel:
             if source is not self.source:
                 source, seq = self.source, -1
             item = source.read(seq)
+            processed = False
             with self.lock:
                 if source is not self.source:
                     continue
@@ -115,12 +258,15 @@ class Channel:
                                 (now, cmd) for cmd in self.packet["audio_cmd"]
                             )
                     self.image = jpeg(image)
+                    processed = True
                 except Exception as exc:
                     logger.exception("Frame processing failed for %s", self.clip)
                     self.error = f"{type(exc).__name__}: {exc}"
                     self.image, self.packet = None, {}
                     source.control(False)
                     return
+            if processed and isinstance(self.engine, Engine3):
+                self.stop.wait(0.015)
 
     def snapshot(self):
         # The worker publishes complete dictionaries and JPEGs by reference.

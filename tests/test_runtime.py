@@ -3,9 +3,11 @@ from threading import Thread
 
 import cv2
 import numpy as np
+import pytest
 from fastapi.testclient import TestClient
 
-from backend.main import app
+from backend.main import Station, app
+from backend.runtime import SequentialVideoSource
 from backend.tier3_loop.world_state import WorldState
 from backend.video_source import VideoSource
 
@@ -107,3 +109,64 @@ def test_last_viewer_pauses_only_its_channel():
         b.source.control.assert_not_called()
     finally:
         s.close()
+
+
+def test_engine3_sequential_source_no_frame_drop_pause_seek_and_loop(tmp_path):
+    path = tmp_path / "sequential.avi"
+    out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 30, (64, 48))
+    assert out.isOpened()
+    for i in range(6):
+        out.write(np.full((48, 64, 3), i * 35, np.uint8))
+    out.release()
+
+    src = SequentialVideoSource(path)
+    try:
+        seq = -1
+        got_seqs = []
+        got_means = []
+        got_times = []
+        for _ in range(4):
+            frame = None
+            deadline = time.monotonic() + 2.0
+            while frame is None and time.monotonic() < deadline:
+                frame = src.read(seq)
+            assert frame is not None
+            seq = frame.sequence
+            got_seqs.append(seq)
+            got_means.append(float(frame.image.mean()))
+            got_times.append(frame.time)
+            time.sleep(0.06)
+        assert got_seqs == [1, 2, 3, 4]
+        for idx, mean in enumerate(got_means):
+            assert abs(mean - idx * 35) <= 3
+        assert got_times == [pytest.approx(i / 30.0) for i in range(4)]
+
+        src.control(False, 2 / 30.0)
+        seek = None
+        deadline = time.monotonic() + 2.0
+        while seek is None and time.monotonic() < deadline:
+            seek = src.read(-1)
+        assert seek is not None
+        assert seek.epoch > 0 and seek.time == pytest.approx(2 / 30.0)
+        assert abs(float(seek.image.mean()) - 70) <= 3
+        assert src.read(seek.sequence) is None
+
+        src.control(True)
+        seen = seek
+        end = time.monotonic() + 3.0
+        while seen.epoch == seek.epoch and time.monotonic() < end:
+            nxt = src.read(seen.sequence)
+            if nxt is not None:
+                seen = nxt
+        assert seen.epoch > seek.epoch and seen.time == 0.0
+    finally:
+        src.close()
+
+    station = Station()
+    try:
+        station.channels["engine3"].control(path, False, 0)
+        station.channels["engine1"].control(path, False, 0)
+        assert isinstance(station.channels["engine3"].source, SequentialVideoSource)
+        assert isinstance(station.channels["engine1"].source, VideoSource)
+    finally:
+        station.close()

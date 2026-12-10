@@ -1,8 +1,12 @@
 # Contributing to SAHAJ
 
-Start with the Windows setup in the [README](README.md). For a bug report, include the release or commit, expected and observed behavior, and a short reproduction. For tracking issues, include the clip timestamp, playback state and a synthetic or redistributable example.
+Start with the Windows setup in [README.md](README.md). When reporting a bug, include the commit or release, expected vs. observed behavior, and a short reproduction. For tracking or Engine 3 issues, include the clip timestamp, playback state, and a synthetic or redistributable example.
 
-Keep pull requests focused on one behavior. Describe what changed and list the checks you ran. Run the Python suite from the repository root. For frontend changes, build and run the Edge suite from the frontend directory.
+Keep pull requests focused on one behavior, describe what changed, and list the checks you ran.
+
+## Local Checks
+
+Run the Python suite from the repository root, and run the production build and Playwright Edge suite from `frontend/`:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest tests/ -q
@@ -11,6 +15,11 @@ npm.cmd run build
 npx.cmd playwright test --reporter=list
 ```
 
-The browser suite recreates its synthetic recordings and test receipts in `tests/.generated/`. Playwright writes its results to `frontend/test-results/`, and the frontend build regenerates `frontend/dist/`. These directories can be cleared after verification. The application stores local footage in `data/clips/`, model weights in `models/`, and saved review evidence in `runtime/disputes/`.
+## Generated & Ignored Directories
 
-Keep local recordings, downloaded weights, credentials and generated dispute clips out of commits. Preserve license notices when using third-party material and identify its source in the pull request. Contributions of original code use the project's [AGPL-3.0-only license](LICENSE). Report sensitive issues through the [security policy](SECURITY.md).
+- `tests/.generated/` — synthetic recordings and test receipts created during Playwright runs
+- `frontend/test-results/` — Playwright failure artifacts
+- `frontend/dist/` — Vite production build output
+- `data/clips/`, `models/`, `runtime/disputes/` — local clips, downloaded model weights, and locked review evidence
+
+Keep local recordings, downloaded weights, `.env` credentials, and generated dispute clips out of commits. Preserve third-party license notices and identify external sources in pull requests. Contributions of original code use the project's [AGPL-3.0-only license](LICENSE). Report sensitive security issues via [SECURITY.md](SECURITY.md).

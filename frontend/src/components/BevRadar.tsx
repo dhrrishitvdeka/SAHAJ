@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { Engine3Frame, Junction, Point, RoadClass } from "../types/sahaj";
 export const colors: Record<RoadClass, string> = {
-  person: "#ffc97a",
-  bicycle: "#eeb3f0",
-  motorcycle: "#ad9cff",
-  auto_rickshaw: "#00e5a3",
-  car: "#75caff",
-  truck: "#ffa067",
-  bus: "#f6d063",
+  person: "#ffd185",
+  bicycle: "#efb8f2",
+  motorcycle: "#b3a3ff",
+  auto_rickshaw: "#10f0b2",
+  car: "#7ccfff",
+  truck: "#ffa873",
+  bus: "#f8d56e",
 };
 
 export function BevRadar({
@@ -60,7 +60,7 @@ export function BevRadar({
           else ctx.lineTo(x, y);
         });
       }
-      ctx.strokeStyle = "#263746";
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.07)";
       ctx.lineWidth = 1;
       const step =
         5 * Math.max(1, Math.ceil(Math.max(maxX - minX, maxY - minY) / 250));
@@ -103,10 +103,10 @@ export function BevRadar({
       }
       for (const lane of frame?.lanes ?? []) {
         path(lane.points);
-        ctx.strokeStyle = "#00e5a329";
+        ctx.strokeStyle = "#10f0b226";
         ctx.lineWidth = 2 * lane.half_width_m * k;
         ctx.stroke();
-        ctx.strokeStyle = "#00e5a3";
+        ctx.strokeStyle = "#10f0b2";
         ctx.lineWidth = 1.6;
         ctx.setLineDash([6, 4]);
         ctx.stroke();
@@ -132,7 +132,7 @@ export function BevRadar({
           pulse = window.matchMedia("(prefers-reduced-motion: reduce)").matches
             ? 0
             : (now % 1000) / 1000;
-        ctx.strokeStyle = e.pet_sec < 0.9 ? "#ff3b5c" : "#ff8a00";
+        ctx.strokeStyle = e.pet_sec < 0.9 ? "#ff4d6d" : "#ff9f43";
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.arc(x, y, 7 + pulse * 7, 0, 2 * Math.PI);
@@ -151,7 +151,7 @@ export function BevRadar({
             "°",
         });
       }
-      ctx.fillStyle = "#aebecd";
+      ctx.fillStyle = "#8b95a6";
       ctx.textAlign = "left";
       ctx.fillText("Grid " + step + " m", 12, h - 12);
       if (frame?.pet_events?.length) id = requestAnimationFrame(draw);

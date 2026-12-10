@@ -37,7 +37,7 @@ function Radar({ gaze, tracks }: { gaze?: Gaze; tracks: Hazard[] }) {
           y1="150"
           x2={polar(a, 133)[0]}
           y2={polar(a, 133)[1]}
-          stroke="#2b4054"
+          stroke="rgba(255,255,255,0.1)"
         />
       ))}
       {[40, 80, 122].map((r) => (
@@ -54,14 +54,14 @@ function Radar({ gaze, tracks }: { gaze?: Gaze; tracks: Hazard[] }) {
             polar(80, r).join(" ")
           }
           fill="none"
-          stroke="#385369"
+          stroke="rgba(255,255,255,0.15)"
         />
       ))}
       {angle != null && (
         <path
           d={wedge(angle, gaze!.adaptive_cone_deg, 122)}
-          fill="#00e5a32b"
-          stroke="#00e5a3"
+          fill="#10f0b224"
+          stroke="#10f0b2"
         />
       )}
       {tracks
@@ -70,21 +70,21 @@ function Radar({ gaze, tracks }: { gaze?: Gaze; tracks: Hazard[] }) {
           <path
             key={v.track_id}
             d={wedge(v.azimuth_deg, 3, 95)}
-            fill={v.state === "HARD_FLOOR_OVERRIDE" ? "#FF3B5C" : "#FF8A00"}
+            fill={v.state === "HARD_FLOOR_OVERRIDE" ? "#ff4d6d" : "#ff9f43"}
           >
             <title>
               {v.cls} #{v.track_id} · {v.ttc_sec?.toFixed(2)} s
             </title>
           </path>
         ))}
-      <circle cx="180" cy="150" r="5" fill="#dbe6f4" />
+      <circle cx="180" cy="150" r="5" fill="#f3f5f8" />
       {["Left", "Ahead", "Right"].map((s, i) => (
         <text
           key={s}
           x={[43, 180, 317][i]}
           y={[157, 15, 157][i]}
           textAnchor="middle"
-          fill="#9aaec2"
+          fill="#8b95a6"
           fontSize="10"
         >
           {s}
@@ -143,8 +143,10 @@ export function Stage1GazeGate({audio}: {audio: StereoAlert}) {
         subtitle="Road hazards, cabin gaze and directional alerts"
         connection={connection}
       />
-      {!enabled && <strong role="status" className="orange">AUDIO LOCKED - CLICK TO ENABLE STEREO</strong>}
-      <small>Audio {status}</small>
+      <div className="status-strip">
+        {!enabled && <strong role="status" className="orange">AUDIO LOCKED - CLICK TO ENABLE STEREO</strong>}
+        <small>Audio {status}</small>
+      </div>
       <Controls engine="engine1" frame={data}>
         <button onClick={() => action(true)}>
           {gaze?.calibrating ? "Calibrating…" : "Zero-center calibrate (1s)"}
@@ -229,16 +231,18 @@ export function Stage1GazeGate({audio}: {audio: StereoAlert}) {
       </section>
       <section className="metrics">
         <h3>Legacy ADAS vs. SAHAJ</h3>
-        <div>Always-alert cues {data?.baseline_cues ?? 0} · SAHAJ cues {data?.sahaj_cues ?? 0} · Avoided {data?.cues_avoided ?? 0}</div>
-        <div>Zero-cue episodes {data?.zero_cue_episodes ?? 0} / {data?.closed_episodes ?? 0} closed · Ever attended {data?.ever_attended_episodes ?? 0} · Hard-floor episodes {data?.urgent_escalations ?? 0}</div>
-        <div>
-          <span>Last stereo pan</span>
-          <div className="pan">
-            L{" "}
-            <b>
-              <i style={{ left: (pan + 1) * 50 + "%" }} />
-            </b>{" "}
-            R
+        <div className="metrics-grid">
+          <div>Always-alert cues {data?.baseline_cues ?? 0} · SAHAJ cues {data?.sahaj_cues ?? 0} · Avoided {data?.cues_avoided ?? 0}</div>
+          <div>Zero-cue episodes {data?.zero_cue_episodes ?? 0} / {data?.closed_episodes ?? 0} closed · Ever attended {data?.ever_attended_episodes ?? 0} · Hard-floor episodes {data?.urgent_escalations ?? 0}</div>
+          <div>
+            <span>Last stereo pan</span>
+            <div className="pan">
+              L{" "}
+              <b>
+                <i style={{ left: (pan + 1) * 50 + "%" }} />
+              </b>{" "}
+              R
+            </div>
           </div>
         </div>
       </section>
