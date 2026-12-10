@@ -14,6 +14,12 @@ export function Stage3IcccBev() {
   }
 
   const { data, connection } = useWebSocket<Engine3Frame>("/ws/engine3");
+  useEffect(() => {
+    if ((data?.promoted_count ?? 0) === 0) {
+      setReplay(null);
+      setReplayError("");
+    }
+  }, [data?.clip, data?.promoted_count]);
   const [info, setInfo] = useState<JunctionResponse | null>(null),
     [error, setError] = useState(""),
     [editing, edit] = useState(false);
@@ -193,9 +199,9 @@ export function Stage3IcccBev() {
         </article>
         <article>
           <h2>
-            Metric BEV <small>{data?.tracks?.length ?? 0} tracks</small>
+            Metric BEV <small>{data?.tracks?.length ?? 0} tracks · {data?.lanes?.length ?? 0} virtual lanes</small>
           </h2>
-          {!(config?.scale_verified && config?.timing_verified) && <p>Scale &amp; clock unverified (playback-relative motion)</p>}
+          {!(config?.scale_verified && config?.timing_verified) && <p className="notice">Scale &amp; clock unverified (playback-relative motion)</p>}
           {config && <BevRadar frame={data} config={config} />}
           <div className="legend">
             {Object.entries(colors).map(([key, color]) => (
@@ -241,15 +247,15 @@ export function Stage3IcccBev() {
         Conflict evidence replay <small>{data?.promoted_count ?? 0} promoted · {data?.unverified_candidates ?? 0} unverified candidates</small>
       </h2>
       {replayError && <p role="alert">{replayError}</p>}
-      {replay && <article><h3>Cell {replay.event.cell.join(", ")} · tracks {replay.event.track_ids.join(" / ")}</h3>
-        <p>B entry {replay.event.timestamp.toFixed(3)} − A exit {replay.event.exit_a.toFixed(3)} = {replay.event.pet_sec.toFixed(3)} {replay.event.verified ? "s" : "playback s"}</p>
-        {replay.frames.map((f,i)=><figure key={i}><img src={f.image} alt={i ? "B entry frame" : "A exit frame"}/><figcaption>{replay.event.classes[i]} #{replay.event.track_ids[i]} · source frame {f.timestamp.toFixed(3)} s</figcaption></figure>)}</article>}
+      {replay && <article className="replay-card"><h3><span>Cell {replay.event.cell.join(", ")} · tracks {replay.event.track_ids.join(" / ")}</span><button onClick={() => setReplay(null)}>Close</button></h3>
+        <p className="replay-summary">B entry {replay.event.timestamp.toFixed(3)} − A exit {replay.event.exit_a.toFixed(3)} = {replay.event.pet_sec.toFixed(3)} {replay.event.verified ? "s" : "playback s"}</p>
+        <div className="replay-frames">{replay.frames.map((f,i)=><figure key={i}><img src={f.image} alt={i ? "B entry frame" : "A exit frame"}/><figcaption>{replay.event.classes[i]} #{replay.event.track_ids[i]} · source frame {f.timestamp.toFixed(3)} s</figcaption></figure>)}</div></article>}
       {data?.pet_events?.length ? (
-        <ul>
+        <ul className="conflict-list">
           {data.pet_events.slice(-12).map((e) => (
             <li key={e.event_id}>
-              <button onClick={()=>inspect(e.event_id)}>{e.classes.join(" × ")} · {e.verified ? "verified PET < 1.5s" : "candidate"} · {e.pet_sec.toFixed(2)} {e.verified ? "s" : "playback s"}</button> ·{" "}
-              {e.delta_psi_deg.toFixed(0)}°
+              <button onClick={()=>inspect(e.event_id)}>{e.classes.join(" × ")} · {e.verified ? "verified PET < 1.5s" : "candidate"} · {e.pet_sec.toFixed(2)} {e.verified ? "s" : "playback s"}</button>
+              <span>{e.delta_psi_deg.toFixed(0)}°</span>
             </li>
           ))}
         </ul>

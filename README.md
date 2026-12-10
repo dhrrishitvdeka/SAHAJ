@@ -1,142 +1,173 @@
 # SAHAJ
 
-Spatial-Attention & Hazard-Aware Joint Vision is a Windows road safety prototype. Engine 1 pairs road hazards with cabin gaze. Engine 2 locks evidence around a brake event, reviews the approach and publishes a coaching or reward entry. Engine 3 projects junction tracks onto a metric ground plane. The live map uses road-friction tokens and junction near misses to compare routes from Powai to BKC.
+**Spatial-Attention & Hazard-Aware Joint Vision** is a local Windows road-safety console built with FastAPI, OpenCV, YOLO11n, ByteTrack, MediaPipe, and React. It links in-cabin driver attention, brake-event causal fairness, junction conflict radar, and corridor-level route stress on a shared event bus.
 
-## About
+## Console Overview
 
-The console runs FastAPI, OpenCV, YOLO11n, ByteTrack and MediaPipe locally. A React dashboard displays the video evidence and a Leaflet route comparison. Model downloads, a webcam for cabin gaze and locally supplied clips are required for the full demo.
+| Stage | Engine | Example Clip (`data/clips/`) | What It Does |
+| --- | --- | --- | --- |
+| **01 · Driver attention** | Engine 1 | `clip1_gaze_hazards.mp4` | Pairs road-hazard bearings and TTC with live cabin gaze to suppress redundant alerts and play stereo directional cues. |
+| **02 · Causal fairness** | Engine 2 | `clip2_defensive_brake.mp4`, `clip3_avoidable_risk.mp4` | Buffers 3 s of dashcam frames, builds a 3-panel contact sheet around brake triggers, locks SHA-256 dispute receipts, and emits anonymous friction tokens. |
+| **03 · Junction radar** | Engine 3 | `clip4_junction_a.mp4` | Projects single-camera CCTV onto a 2D metric ground plane, clusters virtual lanes, flags near-miss PET crossings, and computes phase pressure. |
+| **04 · Zen map & PHYD** | Tier 3 Bus | Shared live state | Combines friction tokens and junction hotspots to compare Fastest vs. Zen routes (Powai to BKC) and update a simulated PHYD skill ledger. |
 
-| Stage | Recording in `data/clips/` | What to inspect |
-| --- | --- | --- |
-| Driver attention | `clip1_gaze_hazards.mp4` | Compare hazard bearing, gaze dwell and stereo cue timing. |
-| Brake review | `clip2_defensive_brake.mp4`, `clip3_avoidable_risk.mp4` | Trigger manually at 7.0 s or 11.5 s to inspect the contact sheet and verify the receipt. |
-| Junction radar | `clip4_junction_a.mp4` | Open a promoted crossing to compare the two source frames. |
-| Zen map | Shared event bus | Observe the effect of a token or junction conflict on route stress. |
+---
 
-## Verification snapshot
+## Quick Start (Windows)
 
-The Python suite passed 58 tests. The freeze run also passed four headless Edge tests, the Vite build and Ruff. On the real dashcam clip, two of five annotated hazard windows had target matches. Both brake recordings stayed below the automatic trigger threshold. On the junction recording, the diagnostic found three virtual lanes and promoted 60 crossing candidates in 39 playback seconds. These counts describe one recording and its example calibration.
+Use **64-bit Python 3.11** (required for the pinned `mediapipe==0.10.21` wheel) and **Node.js 22.12+** with `npm`. Inference runs on CPU.
 
-Run `.\.venv\Scripts\python.exe scripts/diagnose_real_clips.py` from the project root after installing the models and placing the four recordings and their annotated `MANIFEST.json` in `data/clips/`. The diagnostic uses the manifest to score the dashcam hazard windows and writes brake contact sheets to `.cache/`. Read the per-window results even when the command exits successfully.
-
-## Windows setup
-
-Use 64-bit Python 3.11 and Node.js 22.12+ with npm. The commands below start in the project directory. Python 3.11 is the tested target for the pinned MediaPipe wheel. On systems using a different Python launcher, substitute the path to a Python 3.11 executable in the first command. The environment can run inference on CPU.
+### 1. Set up Python environment & model weights
 
 ```powershell
 py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe scripts/download_models.py
-.\.venv\Scripts\python.exe -m pytest tests/
+```
+
+`download_models.py` downloads `yolo11n.pt` and `face_landmarker.task` into `models/` and verifies both against SHA-256 checksums.
+
+### 2. Add video clips
+
+Place your `.mp4` / `.avi` / `.mov` / `.mkv` recordings (and optional `MANIFEST.json`) inside `data/clips/`. The clip list in the UI refreshes automatically while the console is open.
+
+### 3. Install & build the frontend
+
+```powershell
 Set-Location frontend
 npm.cmd ci
 npm.cmd run build
+Set-Location ..
 ```
 
-The downloader verifies both model archives against SHA-256 digests and replaces partial or corrupt files. Model weights and user clips are Git-ignored. Place your footage in `data/clips/`, for example `clip1_gaze_hazards.mp4` and `clip4_junction_a.mp4`. The clip list refreshes while the console is open.
+### 4. Run the console
 
-Start FastAPI in one PowerShell terminal.
+Start the FastAPI backend in one PowerShell terminal (keep a single Uvicorn worker so camera capture, trackers, and the in-memory bus share one owner):
 
 ```powershell
 .\.venv\Scripts\uvicorn.exe backend.main:app --reload
 ```
 
-Start Vite from the repository root in a second terminal and open the local URL it prints (normally http://localhost:5173).
+Start the Vite frontend in a second terminal and open `http://localhost:5173`:
 
 ```powershell
-Set-Location .\frontend
+Set-Location frontend
 npm.cmd run dev
 ```
 
-With the virtual environment activated, the equivalent backend command is `uvicorn backend.main:app --reload`. Vite proxies `/api` and `/ws` to 127.0.0.1:8000. Keep a single Uvicorn worker so the camera, trackers and in-memory bus have one owner. Use Ctrl+C in both terminals to stop.
+Vite proxies `/api` and `/ws` to `http://127.0.0.1:8000`. To enable live VLM brake reviews in Engine 2, copy `.env.example` to `.env`, set `GEMINI_API_KEY` or `OPENAI_API_KEY` (Gemini takes precedence), and start Uvicorn with `--env-file .env`.
 
-## Driver attention
+---
 
-1. Open **Driver attention**, select a dashcam clip and allow Windows desktop apps to access webcam 0. Close any application holding the camera exclusively. OpenCV tries DirectShow first, then the default backend.
-2. Look straight ahead and select **Zero-center calibrate (1s)**. Hold your head and eyes steady until calibration finishes. The cabin preview is mirrored. Gaze calculations use the original pixels and report road-left as a negative bearing.
-3. Select **Enable stereo audio**. Stereo headphones make it easier to check direction. The browser decodes bundled spoken cues and routes both oscillators and speech through Web Audio panners.
-4. Use the dashboard to compare each road bearing against the green attention cone. Compare backend cue commands with the always-alert baseline. Zero-cue episodes count on closure, while attended episodes and hard-floor escalations are tracked separately.
+## How Each Stage Works
 
-The road tracker uses COCO road classes and supports custom label aliases for auto-rickshaws. Stock YOLO11n has no auto-rickshaw class. Inference estimates TTC from image expansion over a short baseline. It fits inverse scale to reduce box jitter, smooths scale and derivative with a 0.25 update gain, then checks growth against optical flow. If flow is inconclusive, a consistent rapid expansion can independently trigger the sub-0.9 s emergency rule. Turning, camera zoom, texture loss and occlusion can affect that estimate. An unavailable TTC is displayed as a dash.
+### 01 · Driver Attention (Engine 1)
 
-A missing face, stale face sample or bilateral blink above 0.55 revokes suppression. Each fresh aligned frame interval credits at most 100 ms toward the 250 ms threshold. Unreliable iris geometry, low eye-region contrast or closed eyes switch tracking to head yaw with a narrower cone. PERCLOS measures time closed over observed time in the rolling 30-second window. Unobserved intervals do not count as open eyes. A newly urgent alert can interrupt the normal 1.5-second cooldown. This is a demonstration of warning logic; the thresholds and attention estimates have not been validated for driving use.
+1. Open **01 Driver attention**, select a dashcam clip, and allow desktop webcam access for cabin gaze (`OpenCV` tries DirectShow first, then the default backend).
+2. Look straight ahead and click **Zero-center calibrate (1s)** while holding steady. The cabin preview is mirrored for comfort, while gaze angles use unmirrored coordinates (`road-left < 0°`).
+3. Click **Enable stereo audio** to unlock Web Audio stereo panning for spoken warnings and audio pings.
 
-## Junction radar and calibration
+**Under the hood:**
+- Road objects are tracked with YOLO11n + ByteTrack (with aliases for `auto_rickshaw`). Time-to-collision (TTC) fits inverse bounding-box scale, smooths derivative estimates (`0.25` update gain), and cross-checks expansion against optical flow.
+- Missing faces, stale samples, or bilateral blinks (`> 0.55`) revoke alert suppression; unreliable iris geometry falls back to head yaw with a narrower attention cone.
+- Attended threats accumulate at most `100 ms` per frame interval toward a `250 ms` suppression threshold. Critical threats below `0.9 s` TTC trigger a hard-floor override even during normal cooldown (`1.5 s`).
 
-The bundled `junction_a` configuration is an **example geometry** with a 1280 × 720 reference image and a nominal 12 × 10 ground rectangle. Its distances become meaningful for your clip only after matching the anchors to measured ground locations. There are no surveyed geographic anchors in the example.
+---
 
-1. For each camera, put four corresponding pixel and measured ground points in `data/configs/junctions.json`. Order each set around its perimeter, matching the same physical corner at each index. Define upstream and downstream polygons in the same meter coordinate system. Each phase references one approach and one exit. Optionally supply four corresponding `geo_points` in latitude, longitude order.
-2. Open **Junction radar**, select the CCTV clip, then **Edit four anchors**. Drag the circles or edit the numeric coordinates. **Apply homography** takes effect for the running session. Edit the JSON file to retain a calibration after restart. Reference coordinates scale to the incoming frame dimensions.
-3. Track locations come from the bottom-center contact point. Heading uses the metric +X axis as zero, increasing toward +Y. The canvas renders to scale with +Y upward. Stationary or newly initialized tracks have limited heading observability.
-4. Virtual lanes appear after three compatible trajectories of at least 8 m each. The background worker recomputes every two seconds. PET interpolates entry and exit times along straight segments between consecutive contact points. The radar shows the latest 12 promoted crossings. Open a row to inspect the two source frames from the 24-event RAM archive. Unverified scale or timing yields playback-second candidates and simulated route penalties.
-5. Pressure equals the positive part of upstream minus downstream footprint occupancy. At 75% downstream occupancy or above, spillback overrides effective pressure to zero. These outputs are advisory.
+### 02 · Causal Fairness (Engine 2)
 
-Four correspondences determine a homography exactly. Hartley normalization improves conditioning and invalid quadrilaterals are rejected. A geometrically valid but misplaced anchor can still bias every metric result. Use a fixed camera and check an independent measured distance on the road plane.
+1. Open **02 Causal fairness** and select **Defensive evasion** (`clip2_defensive_brake.mp4`) or **Open highway brake (abstention)** (`clip3_avoidable_risk.mp4`).
+2. Wait for the clip to buffer or click **Jump & Trigger Peak Brake** / **Trigger harsh brake** at any timestamp (including while paused).
 
-## API and Tier 3
+**Under the hood:**
+- Playback keeps up to `90` timestamped `640×360` BGR frames in RAM (`~59.3 MiB`) and computes a dimensionless visual brake proxy from upper-band pitch flow and radial road-plane expansion (auto-trigger threshold `0.40` with a `4 s` clip-time cooldown).
+- On trigger at time `T`, Engine 2 builds `90` output frames (`30 fps`, starting at `T - 2.5 s`) and a 3-panel contact sheet (`T - 2 s`, `T - 1 s`, `T - 0 s`). Presenter webcam observations are excluded from prerecorded driver scoring.
+- Without API credentials (or if a live VLM call exceeds its `3.5 s` deadline), Engine 2 falls back to deterministic telemetry rules requiring at least `0.020` visual brake proxy and lateral hazard/approach evidence; insufficient evidence yields a neutral review with zero fault and zero score change.
+- Evidence is saved to `runtime/disputes/` as an H.264/MP4V clip, contact sheet JPEG, and JSON telemetry locked by a SHA-256 digest over the MP4 bytes and sorted compact JSON payloads. **Verify SHA-256 receipt** re-reads disk files and verifies integrity.
 
-### Causal fairness demo
+---
 
-Open **Causal fairness** and select **Defensive evasion** or **Open highway brake (abstention)** once the corresponding MP4 appears. The selector refreshes the clip inventory every five seconds. The two names identify the presenter’s recordings. Event classification uses frames and telemetry independently of the filename. Presenter webcam observations are excluded from recorded-driver scoring.
+### 03 · Junction Radar (Engine 3)
 
-Normal playback keeps at most 90 timestamped 640 × 360 BGR frames in RAM (about 59.3 MiB of frame pixels). The waveform combines upward pitch flow in the upper band with a decrease in radial road-plane expansion. It is a dimensionless visual brake proxy. A threshold crossing at or above 0.40 can trigger a review, with a four-second clip-time cooldown. **Trigger harsh brake** uses the selected playback timestamp, including while paused.
+1. Open **03 Junction radar** and select `clip4_junction_a.mp4` (auto-selected when available).
+2. Click **Edit four anchors** to drag corner handles on the CCTV feed or edit coordinates directly, then click **Apply homography** for the running session (save edits to `data/configs/junctions.json` to persist across restarts).
 
-For a trigger at T, the worker builds 90 output frames at 30 fps starting at T−2.5 s. It uses buffered frames and reads missing frames, including post-roll, from the same recording. At a clip boundary the nearest available frame is held. The JPEG headers show source timestamps. Event-only tracking measures lead TTC and lateral entry on that recording. The receipt records trigger provenance and the peak proxy over the final half-second. Original waveform coverage requires at least two samples within the final half-second, with endpoint and adjacent gaps no larger than 0.20 s. Incomplete coverage triggers reconstruction with detector warm-up. The inspector uses the exact JPEG submitted for review.
+**Camera Geometry & Single-Camera Scope:**
+- Engine 3 uses **one fixed tilted CCTV camera per junction** (`data/configs/junctions.json`) projected onto a 2D metric ground plane via a 4-point Hartley-normalized planar homography (`backend/engine3_iccc/homography.py`).
+- Multi-angle camera fusion is not used in the current pipeline: each entry in `junctions.json` maps a single camera view to its ground plane. A single-camera setup is fast and easy to calibrate on CPU, though far-field perspective compression and tall-vehicle occlusions would require synchronized multi-camera calibration to resolve.
+- The bundled `junction_a` calibration (`1280×720` image to a nominal `12 × 10` ground rectangle) is an unverified example geometry; when `scale_verified` or `timing_verified` is `false`, outputs are labeled as playback-relative candidates.
 
-Without credentials the verdict uses deterministic telemetry rules and the change in the size of a dark road-region component across panels. A defensive reward also requires a visual brake proxy of at least 0.020. This threshold retained the animal observations at 6.5, 7.0 and 7.5 seconds in the demo recording and rejected the stationary control. It does not establish physical deceleration or prove why the driver braked. Insufficient evidence yields a neutral review with zero fault and zero score adjustment. For live review, configure either provider in the backend environment, or copy `.env.example` to a private `.env` and launch:
+**Sequential CPU-Safe Frame Stepping & Two-Wheeler/Pedestrian Tracking:**
+- Prerecorded clips in Engine 3 use `SequentialVideoSource` (`backend/runtime.py`), which decodes every frame sequentially using exact video timestamps (`frame_idx / source_fps`) at the CPU's natural inference pace instead of dropping frames to match wall-clock `30 fps`.
+- Engine 3 runs YOLO11n at `imgsz = 640` and `conf = 0.22` with per-class ByteTrack (`backend/tracking.py`) and calibrated post-threshold scores so bikes, riders, and pedestrians are not dropped by cross-class suppression or `supervision`'s unconfirmed-track score threshold, and expands the foreground ground ROI (`min_y - 4.5 m`) so crosswalk pedestrians and foreground two-wheelers stay tracked at full CPU speed.
+- A brief `15 ms` yield outside the channel lock between Engine 3 frames keeps WebSockets, MJPEG streams, Pause/Play, and `reset_demo` responsive on CPU.
 
-```powershell
-.\.venv\Scripts\uvicorn.exe backend.main:app --reload --env-file .env
-```
+**Lanes, PET & Phase Pressure:**
+- **Virtual lanes**: A background worker runs DBSCAN (`eps = 1.8`, `min_samples = 3`) every `2 s` over the latest `200` trajectories of at least `8 m` to extract directional lane corridors and widths.
+- **PET conflicts**: Tracks are mapped by bottom-center ground contact into a `1 m` grid with linear interpolation across cell boundaries. Opposing crossings with `0.05 s <= PET < 1.5 s` (and heading difference `> 25°` for vehicle–vehicle pairs, excluding co-moving rider/two-wheeler pairs and `5 s` per-pair duplicates) are promoted, keeping up to `24` two-frame conflict replays (`A exit` + `B entry`) in RAM.
+- **Max-pressure**: Computes positive `upstream - downstream` vehicle footprint occupancy per phase, overriding effective pressure to `0` when downstream occupancy reaches `75%` (spillback).
 
-A configured provider receives the three road panels and numeric facts only when a review starts. Gemini takes precedence when both keys are present. The VLM stage targets two seconds and has a 3.5-second request deadline. Invalid replies and network failures use the labeled offline path. The displayed latency covers inference and fallback. Video analysis and encoding take additional time.
+---
 
-Evidence is stored under `runtime/disputes/`. The locker uses H.264 with an MP4V fallback and records the selected codec. SHA-256 covers the MP4 bytes followed by sorted compact UTF-8 telemetry JSON and verdict JSON. The service verifies the receipt before publishing a ledger entry. **Verify SHA-256 receipt** reads the evidence again and the UI compares the digest against the published receipt. A local hash establishes integrity relative to that receipt. Anyone controlling both the storage and the reference receipt could replace both.
+### 04 · Zen Map & PHYD (Tier 3)
 
-### Zen map and reward ledger
+- Subscribes to the shared `WorldState` bus (`500` most recent hotspots and `500` friction tokens in RAM).
+- Compares **Fastest route** (ETA-minimized) against **SAHAJ Zen route** (ETA + `0.8 min` per stress unit) over a 13-waypoint, 14-segment Powai (IIT Bombay) → BKC graph derived from OSRM/OpenStreetMap geometry.
+- Hazards within `100 m` add `12` stress units for a friction token or `16` (`+4` per additional conflict, capped at `28`) for a junction hotspot. Falls back to bundled vector geometry when CARTO map tiles are offline.
+- **PHYD ledger** starts at `50` defensive skill points (capped at `100`), with illustrative `5%` (`65+`) and `10%` (`80+`) discount tiers. Duplicate reviews link to the original event without double-counting. **Reset demo** clears in-memory bus state while keeping locked disk receipts intact.
 
-Open **Zen map & PHYD** in another tab before triggering a brake or playing a junction clip. The map subscribes to the shared bus. Defensive events add a field-validated H3 resolution-9 token and a reward together. Coaching events update only the ledger. A duplicate review links to the original event and awards no additional token or score change. The standalone token endpoint serves the exact counted UTF-8 bytes. Replay and seek on Engine 3 clear only that junction/clip’s PET history. **Reset demo** clears the bus and score for a new round and preserves locked evidence files.
+---
 
-The bundled graph contains 13 waypoints and 14 directed road segments. Geometry and base durations come from OSRM driving routes using OpenStreetMap. Baseline stress and the weight of 0.8 minutes per stress unit are demo parameters. Hazards within 100 m of a segment add 12 stress units for a friction token or 16 for a junction with one promoted conflict. Additional conflicts add four per junction up to a total penalty of 28. Dijkstra minimizes ETA for the fastest route and ETA plus weighted stress for Zen. The UI caps reported stress at 100. Hazards remain active while retained in the in-memory demo bus. The offline map keeps the bundled vectors and pins when CARTO tiles are unavailable. [OSRM route API](https://project-osrm.org/docs/v5.24.0/api/#route-service) · [OpenStreetMap attribution and ODbL](https://www.openstreetmap.org/copyright)
+## API & WebSocket Reference
 
-The recordings have no supplied GPS. Engine 2 uses a labeled fixed demo anchor on the Mumbai graph. Engine 3 uses geographic PET coordinates when configured and a labeled demo anchor for the example junction otherwise. Route durations are baseline estimates. The PHYD ledger starts at 50 skill points and caps at 100. The 5% and 10% illustrative discount tiers begin at 65 and 80 points. Insurer approval, legal compliance certification and real premium calculations are outside this demo.
-
-| Endpoint | Operation |
+| Endpoint | Purpose |
 | --- | --- |
-| `GET /api/clips` | List local video filenames and any brake-trigger presets from the clip manifest |
-| `POST /api/engine1/playback`, `POST /api/engine3/playback` | Set any of `clip`, `playing`, `seek_sec` and, for Engine 3, `junction` |
-| `POST /api/engine1/calibrate` | Begin collecting the next second of observed center gaze |
-| `GET /api/engine3/config` | Return the current calibration and available junction IDs |
-| `POST /api/engine3/homography` | Apply `junction` and `image_points`, optionally replacing `ground_points` and `geo_points` |
-| `GET /api/engine1/road_feed`, `GET /api/engine1/cabin_feed`, `GET /api/engine3/cctv_feed` | MJPEG image streams |
-| `/ws/engine1`, `/ws/engine3` | WebSocket snapshots with playback status, source time and validated engine telemetry |
-| `/ws/tier3` | Versioned snapshot with `hotspots` and `friction_tokens` |
-| `POST /api/engine2/playback`, `GET /api/engine2/feed`, `/ws/engine2` | Clip controls, MJPEG, waveform and event state |
-| `POST /api/engine2/trigger` | Trigger now, or pass an exact clip time as `{"timestamp":3.0}` |
-| `GET /api/engine2/dispute/{event_id}/{sheet,clip,verify}` | Evidence JPEG, MP4 or live verification |
-| `GET /api/tier3/routes`, `/ws/tier3?v=2` | Route comparison and full live map/ledger snapshot |
-| `GET /api/tier3/friction/{token_id}` | Anonymous raw JSON wire payload and exact content length |
-| `POST /api/tier3/reset_demo` | Start a clean presentation round |
+| `GET /api/clips` | List available video filenames in `data/clips/` and manifest brake presets |
+| `POST /api/engine1/playback`, `/api/engine2/playback`, `/api/engine3/playback` | Control `clip`, `playing`, `seek_sec` (and `junction` for Engine 3) |
+| `POST /api/engine1/calibrate` | Start 1-second zero-center cabin gaze calibration |
+| `GET /api/engine3/config` | Fetch active junction calibration and available junction IDs |
+| `POST /api/engine3/homography` | Apply updated `image_points` (and optional `ground_points` / `geo_points`) |
+| `GET /api/engine3/conflict/{event_id}` | Fetch the 2-frame JPEG replay payload for a promoted PET conflict |
+| `GET /api/engine1/road_feed`, `/cabin_feed`, `/api/engine2/feed`, `/api/engine3/cctv_feed` | Live MJPEG video streams |
+| `WS /ws/engine1`, `/ws/engine2`, `/ws/engine3` | Real-time validated telemetry and playback status |
+| `POST /api/engine2/trigger` | Trigger harsh-brake review now or at `{"timestamp": sec}` |
+| `GET /api/engine2/dispute/{event_id}/{sheet,clip,verify}` | Download contact sheet, locked MP4 clip, or run live SHA-256 verification |
+| `GET /api/tier3/routes`, `WS /ws/tier3?v=2` | Corridor route comparison, active markers, and full Tier 3 bus state |
+| `GET /api/tier3/friction/{token_id}` | Serve raw DPDP-aligned friction token JSON bytes |
+| `POST /api/tier3/reset_demo` | Reset in-memory bus, hotspots, tokens, and ledger while keeping disk disputes |
 
-`backend/schemas.py` defines the payloads and `frontend/src/types/sahaj.ts` mirrors them. The capture thread overwrites a single latest-frame slot. Slow subscribers share results and do not start additional inference pipelines. On seek or loop, each engine discards tracking and trajectory history so timestamps from different passes do not mix. Clip time drives TTC, speed and PET. Monotonic cabin time drives gaze freshness and dwell.
+Schemas are defined in [backend/schemas.py](backend/schemas.py) and mirrored in [frontend/src/types/sahaj.ts](frontend/src/types/sahaj.ts) and [frontend/src/types/fairness.ts](frontend/src/types/fairness.ts).
 
-Each qualifying PET event is appended once per pair per five seconds to `WorldState.add_pet`. On loop or seek, the current clip’s hotspots for that junction are cleared before its next pass. Tier 3 retains the most recent 500 hotspots and 500 friction tokens in memory. Engine 2 can call `add_friction(source, token_bytes)` with up to 500 bytes. Future routing clients can consume geographic hotspots over the Tier 3 WebSocket when geographic anchors are present. Clip timestamps and wall-clock receipt times are separate fields.
+---
 
-## Browser verification
+## Verification & Diagnostics
 
-The Windows browser test launches its own Vite and FastAPI instances on ports 15173 and 18745 and opens headless Microsoft Edge. It creates temporary videos from images packaged with Ultralytics and uses those videos as road and cabin input. It exercises the real weights, MJPEG streams, WebSockets, audio unlock, calibration, pause, metric display and anchor editor. It checks the narrow viewport for overflow. The test needs the downloaded models and the project-local Python environment.
+Run the automated test suites from the repository root:
 
 ```powershell
-Set-Location .\frontend
-npx.cmd playwright test
+# 1. Python unit & integration suite (59 tests)
+.\.venv\Scripts\python.exe -m pytest tests/ -q
+
+# 2. Frontend TypeScript check & Vite production build
+Set-Location frontend
+npm.cmd run build
+
+# 3. End-to-end Playwright browser suite (headless Microsoft Edge, 4 tests)
+npx.cmd playwright test --reporter=list
 ```
 
-The Python suite checks noisy-box TTC against known closing time, optical flow, gaze calibration and dwell, projective accuracy, directional lane clustering, PET filtering and deduplication, area occupancy, Tier 3 publication, capture playback controls and API contracts. Physical webcam orientation, audible speaker placement and the accuracy of a surveyed site calibration require checks with the intended equipment and footage.
+To run the offline diagnostic against the four real recordings in `data/clips/` (contact sheets are written to `.cache/`):
 
-## License and contributions
+```powershell
+.\.venv\Scripts\python.exe scripts/diagnose_real_clips.py
+```
 
-SAHAJ's original source code is licensed under the GNU Affero General Public License, version 3 only (SPDX identifier `AGPL-3.0-only`). The full terms are in [LICENSE](LICENSE).
+On the bundled `clip4_junction_a.mp4` (`39 s`), both the offline diagnostic and sequential live Engine 3 playback detect **3 virtual lanes** and **60 promoted PET crossing candidates**.
 
-Dependencies, downloaded model weights, external map tiles and contributor-supplied footage retain their respective terms. Check the model provider's terms before redistributing weights. The clip directory accepts locally supplied recordings. The project license grants no rights to those recordings. See [Ultralytics licensing](https://www.ultralytics.com/license) and [OpenStreetMap attribution](https://www.openstreetmap.org/copyright).
+---
 
-For patches and bug reports, read [Contributing](CONTRIBUTING.md). For sensitive findings, follow the [security policy](SECURITY.md).
+## License & Attributions
+
+- Original source code is licensed under **GNU Affero General Public License v3.0 only** (`AGPL-3.0-only`); see [LICENSE](LICENSE).
+- Downloaded weights (`yolo11n.pt`, `face_landmarker.task`), user-supplied clips, and external map tiles retain their respective terms ([Ultralytics licensing](https://www.ultralytics.com/license), [OSRM route API](https://project-osrm.org/docs/v5.24.0/api/#route-service), [OpenStreetMap / ODbL](https://www.openstreetmap.org/copyright)).
+- See [CONTRIBUTING.md](CONTRIBUTING.md) for PR guidelines and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.

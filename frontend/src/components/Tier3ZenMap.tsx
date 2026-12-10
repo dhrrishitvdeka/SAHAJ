@@ -123,7 +123,7 @@ export function Tier3ZenMap() {
             </article>
             <article>
               <h2>Route comparison</h2>
-              {data.routes.markers.filter(m=>m.kind==="PET").map(m=><p key={m.id}>{m.label} · {m.location_source}</p>)}
+              {data.routes.markers.filter(m=>m.kind==="PET").map(m=><p className="pet-summary" key={m.id}>{m.label} · {m.location_source}</p>)}
               <div className="route-pair">
                 {(
                   [
@@ -137,7 +137,7 @@ export function Tier3ZenMap() {
                     >
                       {name}
                     </h3>
-                    <strong>{r.eta_min.toFixed(1)} min</strong>
+                    <strong className="eta">{r.eta_min.toFixed(1)} min</strong>
                     <p>
                       Stress {r.stress_score} / 100 · Hazards hit{" "}
                       {r.hazards.join(", ") || "none"}
@@ -164,7 +164,7 @@ export function Tier3ZenMap() {
             </div>
             {data.phyd_ledger.length ? (
               [...data.phyd_ledger].reverse().map((row) => (
-                <div key={row.event_id} className="evidence">
+                <div key={row.event_id} className="evidence ledger-row">
                   <h3>
                     {row.badge}
                     <small>
