@@ -129,33 +129,47 @@ export function Tier3ZenMap() {
             </article>
             <article>
               <h2>Route comparison</h2>
-              {data.routes.markers.filter(m=>m.kind==="PET").map(m=><p className="pet-summary" key={m.id}>{m.label}</p>)}
               <div className="route-pair">
                 {(
                   [
-                    ["Fastest route", data.routes.fastest_route],
-                    ["SAHAJ Zen route", data.routes.zen_route],
+                    ["Fastest route", data.routes.fastest_route, false],
+                    ["SAHAJ Zen route", data.routes.zen_route, true],
                   ] as const
-                ).map(([name, r]) => (
-                  <div className="evidence" key={name}>
-                    <h3
-                      className={name === "Fastest route" ? "orange" : "green"}
-                    >
-                      {name}
-                    </h3>
+                ).map(([name, r, isZen]) => (
+                  <div
+                    className={"evidence route-col" + (isZen ? " route-zen" : "")}
+                    key={name}
+                  >
+                    <h3 className={isZen ? "green" : "orange"}>{name}</h3>
                     <strong className="eta">{r.eta_min.toFixed(1)} min</strong>
-                    <p>
-                      Stress {r.stress_score} / 100 · Hazards hit{" "}
-                      {r.hazards.join(", ") || "none"}
+                    <div className="stress-meter">
+                      <div className="stress-head">
+                        <span>Stress</span>
+                        <b className={isZen ? "green" : r.stress_score >= 20 ? "orange" : ""}>
+                          {r.stress_score} / 100
+                        </b>
+                      </div>
+                      <div className="stress-track">
+                        <i
+                          className={isZen ? "bar-zen" : "bar-fast"}
+                          style={{ width: Math.min(100, r.stress_score) + "%" }}
+                        />
+                      </div>
+                    </div>
+                    <p className="route-hazards">
+                      Hazards hit{" "}
+                      <b>{r.hazards.join(", ") || "none"}</b>
                     </p>
-                    <small>{r.nodes.join(" → ")}</small>
+                    <small className="route-path">{r.nodes.join(" → ")}</small>
                   </div>
                 ))}
               </div>
-              <p className="empty">
-                Zen adds {data.routes.eta_delta_min.toFixed(1)} min · Avoids{" "}
-                {data.routes.avoided_hazards.join(", ") ||
-                  "no additional hazards"}
+              <p className="route-takeaway">
+                Zen adds <b>{data.routes.eta_delta_min.toFixed(1)} min</b> · Avoids{" "}
+                <b className={data.routes.avoided_hazards.length ? "green" : ""}>
+                  {data.routes.avoided_hazards.join(", ") ||
+                    "no additional hazards"}
+                </b>
               </p>
             </article>
           </section>

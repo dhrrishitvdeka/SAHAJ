@@ -99,7 +99,7 @@ Vite proxies `/api` and `/ws` to `http://127.0.0.1:8000`. To enable live VLM bra
 
 **Sequential CPU-Safe Frame Stepping & Two-Wheeler/Pedestrian Tracking:**
 - Prerecorded clips in Engine 3 use `SequentialVideoSource` (`backend/runtime.py`), which decodes every frame sequentially using exact video timestamps (`frame_idx / source_fps`) at the CPU's natural inference pace instead of dropping frames to match wall-clock `30 fps`.
-- Engine 3 runs YOLO11n at `imgsz = 640` and `conf = 0.22` with per-class ByteTrack (`backend/tracking.py`) and calibrated post-threshold scores so bikes, riders, and pedestrians are not dropped by cross-class suppression or `supervision`'s unconfirmed-track score threshold, and expands the foreground ground ROI (`min_y - 4.5 m`) so crosswalk pedestrians and foreground two-wheelers stay tracked at full CPU speed.
+- Engine 3 runs YOLO11n at `imgsz = 640` and `conf = 0.16` with per-class ByteTrack (`backend/tracking.py`) and calibrated post-threshold scores so bikes, riders, and pedestrians are not dropped by cross-class suppression or `supervision`'s unconfirmed-track score threshold, and expands the foreground ground ROI (`min_y - 4.5 m`) so crosswalk pedestrians and foreground two-wheelers stay tracked at full CPU speed.
 - A brief `15 ms` yield outside the channel lock between Engine 3 frames keeps WebSockets, MJPEG streams, Pause/Play, and `reset_demo` responsive on CPU.
 
 **Lanes, PET & Phase Pressure:**

@@ -209,9 +209,6 @@ export function Stage3IcccBev() {
               </span>
             ))}
           </div>
-          {!(config?.scale_verified && config?.timing_verified) && (
-            <small className="note">Scale &amp; clock unverified · playback-relative motion</small>
-          )}
         </article>
       </section>
       <section className="split equal lower">

@@ -231,31 +231,7 @@ export function Stage1GazeGate({audio}: {audio: StereoAlert}) {
           <div className="legend">
             <span className="green">● Gaze cone</span>
             <span className="orange">▲ Hazard</span>
-          </div>
-        </article>
-      </section>
-      <section className="metrics">
-        <h3>Legacy ADAS vs. SAHAJ</h3>
-        <div className="metrics-grid">
-          <div className="kpi-group">
-            <span className="metric-kicker">Alert suppression</span>
-            <div className="kpi-row">
-              <div><em>Always-alert</em><strong>{data?.baseline_cues ?? 0}</strong></div>
-              <div><em>SAHAJ cues</em><strong>{data?.sahaj_cues ?? 0}</strong></div>
-              <div><em>Avoided</em><strong className="green">{data?.cues_avoided ?? 0}</strong></div>
-            </div>
-          </div>
-          <div className="kpi-group">
-            <span className="metric-kicker">Episode breakdown</span>
-            <div className="kpi-row">
-              <div><em>Zero-cue</em><strong>{data?.zero_cue_episodes ?? 0}/{data?.closed_episodes ?? 0}</strong></div>
-              <div><em>Attended</em><strong>{data?.ever_attended_episodes ?? 0}</strong></div>
-              <div><em>Hard-floor</em><strong className={data?.urgent_escalations ? "HARD_FLOOR_OVERRIDE" : ""}>{data?.urgent_escalations ?? 0}</strong></div>
-            </div>
-          </div>
-          <div>
-            <span>Last stereo pan</span>
-            <div className="pan">
+            <div className="pan pan-inline" aria-label="Last stereo pan">
               L{" "}
               <b>
                 <i style={{ left: (pan + 1) * 50 + "%" }} />
@@ -263,7 +239,7 @@ export function Stage1GazeGate({audio}: {audio: StereoAlert}) {
               R
             </div>
           </div>
-        </div>
+        </article>
       </section>
     </>
   );
