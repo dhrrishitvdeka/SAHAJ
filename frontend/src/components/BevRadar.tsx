@@ -10,6 +10,13 @@ export const colors: Record<RoadClass, string> = {
   bus: "#facc15",
 };
 
+function hexAlpha(hex: string, alpha: number) {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 export function BevRadar({
   frame,
   config,
@@ -60,7 +67,8 @@ export function BevRadar({
           else ctx.lineTo(x, y);
         });
       }
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.07)";
+      // Subtle metric coordinate grid
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.055)";
       ctx.lineWidth = 1;
       const step =
         5 * Math.max(1, Math.ceil(Math.max(maxX - minX, maxY - minY) / 250));
@@ -78,16 +86,18 @@ export function BevRadar({
         ]);
         ctx.stroke();
       }
-      for (const [zones, color] of [
-        [config.approaches, "#80b9ff"],
-        [config.exits, "#bba2ff"],
+      // Approach & exit zones (subtle architectural wireframes)
+      for (const [zones, stroke, fill] of [
+        [config.approaches, "rgba(96, 165, 250, 0.35)", "rgba(96, 165, 250, 0.05)"],
+        [config.exits, "rgba(167, 139, 250, 0.32)", "rgba(167, 139, 250, 0.045)"],
       ] as const) {
         Object.entries(zones).forEach(([name, poly]) => {
           path(poly);
           ctx.closePath();
-          ctx.fillStyle = color + "18";
+          ctx.fillStyle = fill;
           ctx.fill();
-          ctx.strokeStyle = color + "80";
+          ctx.strokeStyle = stroke;
+          ctx.lineWidth = 1;
           ctx.stroke();
           const [x, y] = pos(
             poly.reduce<Point>(
@@ -95,48 +105,78 @@ export function BevRadar({
               [0, 0],
             ),
           );
-          ctx.fillStyle = color;
-          ctx.font = "11px sans-serif";
+          ctx.fillStyle = "rgba(244, 245, 247, 0.36)";
+          ctx.font = "500 10px IBM Plex Mono, monospace";
           ctx.textAlign = "center";
-          ctx.fillText(name, x, y);
+          ctx.fillText(name.toUpperCase(), x, y + 3);
         });
       }
+      // Virtual lane corridors
       for (const lane of frame?.lanes ?? []) {
         path(lane.points);
-        ctx.strokeStyle = "rgba(34, 197, 94, 0.14)";
-        ctx.lineWidth = 2 * lane.half_width_m * k;
+        ctx.strokeStyle = "rgba(34, 197, 94, 0.09)";
+        ctx.lineWidth = Math.max(6, 2 * lane.half_width_m * k);
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
         ctx.stroke();
-        ctx.strokeStyle = "#22c55e";
-        ctx.lineWidth = 1.4;
-        ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = "rgba(34, 197, 94, 0.78)";
+        ctx.lineWidth = 1.25;
+        ctx.setLineDash([5, 5]);
         ctx.stroke();
         ctx.setLineDash([]);
       }
+      // Oriented vehicle silhouettes (translucent fill + crisp wireframe + nose marker)
       for (const v of frame?.tracks ?? []) {
         const [x, y] = pos([v.x_m, v.y_m]);
+        const col = colors[v.cls];
         ctx.save();
         ctx.translate(x, y);
         ctx.rotate((-v.heading_deg * Math.PI) / 180);
-        ctx.fillStyle = colors[v.cls];
-        ctx.fillRect(
-          (-v.footprint_l_m * k) / 2,
-          (-v.footprint_w_m * k) / 2,
-          v.footprint_l_m * k,
-          v.footprint_w_m * k,
-        );
+        if (v.cls === "person") {
+          const r = Math.max(3.5, (v.footprint_l_m * k) / 2);
+          ctx.beginPath();
+          ctx.arc(0, 0, r, 0, Math.PI * 2);
+          ctx.fillStyle = hexAlpha(col, 0.35);
+          ctx.fill();
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        } else {
+          const len = Math.max(8, v.footprint_l_m * k);
+          const wid = Math.max(5, v.footprint_w_m * k);
+          const rx = -len / 2;
+          const ry = -wid / 2;
+          const rad = Math.min(3, wid * 0.25);
+          ctx.beginPath();
+          ctx.roundRect(rx, ry, len, wid, rad);
+          ctx.fillStyle = hexAlpha(col, 0.22);
+          ctx.fill();
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          // Nose direction bar at front (+X edge)
+          ctx.fillStyle = col;
+          ctx.fillRect(len / 2 - 2.5, -wid * 0.26, 2.5, wid * 0.52);
+        }
         ctx.restore();
       }
+      // Promoted PET conflict markers
       hits.current = [];
       for (const e of frame?.pet_events?.slice(-12) ?? []) {
         const [x, y] = pos([e.x_m, e.y_m]),
           pulse = window.matchMedia("(prefers-reduced-motion: reduce)").matches
             ? 0
-            : (now % 1000) / 1000;
-        ctx.strokeStyle = e.pet_sec < 0.9 ? "#ef4444" : "#f59e0b";
-        ctx.lineWidth = 2;
+            : (now % 1200) / 1200;
+        const ringColor = e.pet_sec < 0.9 ? "#ef4444" : "#f59e0b";
+        ctx.strokeStyle = ringColor;
+        ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.arc(x, y, 7 + pulse * 7, 0, 2 * Math.PI);
+        ctx.arc(x, y, 5 + pulse * 6, 0, 2 * Math.PI);
         ctx.stroke();
+        ctx.fillStyle = ringColor;
+        ctx.beginPath();
+        ctx.arc(x, y, 2, 0, 2 * Math.PI);
+        ctx.fill();
         hits.current.push({
           x,
           y,
@@ -151,10 +191,10 @@ export function BevRadar({
             "°",
         });
       }
-      ctx.fillStyle = "#6f7582";
-      ctx.font = "11px IBM Plex Mono, monospace";
+      ctx.fillStyle = "#6b717e";
+      ctx.font = "10.5px IBM Plex Mono, monospace";
       ctx.textAlign = "left";
-      ctx.fillText("Grid " + step + " m", 12, h - 12);
+      ctx.fillText("Grid " + step + " m", 12, h - 10);
       if (frame?.pet_events?.length) id = requestAnimationFrame(draw);
     }
     const observer = new ResizeObserver(() => {

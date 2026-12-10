@@ -15,14 +15,23 @@ function Corridor({ routes }: { routes: Routes }) {
   useEffect(() => {
     const m = L.map(el.current!, { renderer: L.svg() });
     map.current = m;
+    let blocked = false;
     const tiles = L.tileLayer(
-      "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
-      { attribution: "© OpenStreetMap contributors · © CARTO", maxZoom: 19 },
+      "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+      { attribution: "© OpenStreetMap contributors", maxZoom: 19 },
     );
     tiles
       .on("tileerror", () => setOffline(true))
-      .on("tileload", () => setOffline(false))
+      .on("tileload", () => {
+        if (!blocked) setOffline(false);
+      })
       .addTo(m);
+    fetch("https://a.basemaps.cartocdn.com/dark_all/0/0/0.png", {
+      mode: "no-cors",
+    }).catch(() => {
+      blocked = true;
+      setOffline(true);
+    });
     return () => {
       m.remove();
       map.current = null;
@@ -105,15 +114,12 @@ export function Tier3ZenMap() {
         title="Zen map & PHYD"
         subtitle="IIT Bombay Powai to Bandra Kurla Complex"
         connection={connection}
+        actions={<button onClick={reset}>Reset demo</button>}
       />
-      <div className="controls">
-        <span>Live corridor comparison</span>
-        <button onClick={reset}>Reset demo</button>
-      </div>
       {error && <p role="alert">{error}</p>}
       {data?.routes ? (
         <>
-          <section className="split">
+          <section className="split lower">
             <article>
               <h2>
                 Proactive blackspot map{" "}
@@ -123,7 +129,7 @@ export function Tier3ZenMap() {
             </article>
             <article>
               <h2>Route comparison</h2>
-              {data.routes.markers.filter(m=>m.kind==="PET").map(m=><p className="pet-summary" key={m.id}>{m.label} · {m.location_source}</p>)}
+              {data.routes.markers.filter(m=>m.kind==="PET").map(m=><p className="pet-summary" key={m.id}>{m.label}</p>)}
               <div className="route-pair">
                 {(
                   [

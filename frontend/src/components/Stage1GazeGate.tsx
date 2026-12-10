@@ -145,10 +145,6 @@ export function Stage1GazeGate({audio}: {audio: StereoAlert}) {
         subtitle="Road hazards, cabin gaze and directional alerts"
         connection={connection}
       />
-      <div className="status-strip">
-        {!enabled && <strong role="status" className="orange">AUDIO LOCKED - CLICK TO ENABLE STEREO</strong>}
-        <small>Audio {status}</small>
-      </div>
       <Controls engine="engine1" frame={data}>
         <button onClick={() => action(true)}>
           {gaze?.calibrating ? "Calibrating…" : "Zero-center calibrate (1s)"}
@@ -175,7 +171,7 @@ export function Stage1GazeGate({audio}: {audio: StereoAlert}) {
           <h3>
             Tracked road users <small>{tracks.length}</small>
           </h3>
-          <div className="scroll">
+          <div className="scroll tracks-scroll">
             <table>
               <thead>
                 <tr>
@@ -193,7 +189,9 @@ export function Stage1GazeGate({audio}: {audio: StereoAlert}) {
                     <td>{v.azimuth_deg.toFixed(0)}°</td>
                     <td>{v.ttc_sec?.toFixed(2) ?? "—"}</td>
                     <td className={v.state}>
-                      {v.state.replaceAll("_", " ").toLowerCase()}
+                      {v.state === "TTC_UNAVAILABLE"
+                        ? "—"
+                        : v.state.replaceAll("_", " ").toLowerCase()}
                     </td>
                   </tr>
                 ))}
@@ -206,8 +204,13 @@ export function Stage1GazeGate({audio}: {audio: StereoAlert}) {
           <h2>
             Cabin{" "}
             <small>
-              {gaze?.fallback_mode.replaceAll("_", " ").toLowerCase() ??
-                "Waiting"}
+              {gaze?.fallback_mode === "NONE"
+                ? "Active"
+                : gaze?.fallback_mode === "HEAD_YAW_ONLY"
+                  ? "Head yaw"
+                  : gaze?.fallback_mode === "NO_FACE_FAILSAFE"
+                    ? "No face"
+                    : "Waiting"}
             </small>
           </h2>
           <Feed
@@ -216,31 +219,39 @@ export function Stage1GazeGate({audio}: {audio: StereoAlert}) {
             waiting="Waiting for webcam 0…"
           />
           <h3>
-            Attention radar <small>Driver reference</small>
+            Attention radar{" "}
+            <small>
+              PERCLOS{" "}
+              {gaze && gaze.fallback_mode !== "NO_FACE_FAILSAFE"
+                ? Math.round(gaze.perclos_30s * 100) + "%"
+                : "—"}
+            </small>
           </h3>
           <Radar gaze={gaze} tracks={tracks} />
           <div className="legend">
             <span className="green">● Gaze cone</span>
             <span className="orange">▲ Hazard</span>
-            <span>
-              PERCLOS{" "}
-              {gaze && gaze.fallback_mode !== "NO_FACE_FAILSAFE"
-                ? Math.round(gaze.perclos_30s * 100) + "%"
-                : "—"}
-            </span>
           </div>
         </article>
       </section>
       <section className="metrics">
         <h3>Legacy ADAS vs. SAHAJ</h3>
         <div className="metrics-grid">
-          <div>
+          <div className="kpi-group">
             <span className="metric-kicker">Alert suppression</span>
-            Always-alert cues {data?.baseline_cues ?? 0} · SAHAJ cues {data?.sahaj_cues ?? 0} · Avoided {data?.cues_avoided ?? 0}
+            <div className="kpi-row">
+              <div><em>Always-alert</em><strong>{data?.baseline_cues ?? 0}</strong></div>
+              <div><em>SAHAJ cues</em><strong>{data?.sahaj_cues ?? 0}</strong></div>
+              <div><em>Avoided</em><strong className="green">{data?.cues_avoided ?? 0}</strong></div>
+            </div>
           </div>
-          <div>
+          <div className="kpi-group">
             <span className="metric-kicker">Episode breakdown</span>
-            Zero-cue episodes {data?.zero_cue_episodes ?? 0} / {data?.closed_episodes ?? 0} closed · Ever attended {data?.ever_attended_episodes ?? 0} · Hard-floor episodes {data?.urgent_escalations ?? 0}
+            <div className="kpi-row">
+              <div><em>Zero-cue</em><strong>{data?.zero_cue_episodes ?? 0}/{data?.closed_episodes ?? 0}</strong></div>
+              <div><em>Attended</em><strong>{data?.ever_attended_episodes ?? 0}</strong></div>
+              <div><em>Hard-floor</em><strong className={data?.urgent_escalations ? "HARD_FLOOR_OVERRIDE" : ""}>{data?.urgent_escalations ?? 0}</strong></div>
+            </div>
           </div>
           <div>
             <span>Last stereo pan</span>

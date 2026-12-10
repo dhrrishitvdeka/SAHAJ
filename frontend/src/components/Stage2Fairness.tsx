@@ -149,24 +149,24 @@ export function Stage2Fairness() {
                 src={base + "/sheet"}
                 alt="Three dashcam frames submitted for review"
               />
-              <h3
-                className={
-                  v.verdict === "DEFENSIVE_EVASION" ? "green" : "orange"
-                }
-              >
-                {v.verdict === "DEFENSIVE_EVASION"
-                  ? (event.duplicate_of ? "Previously credited · Defensive evasion" : "Rewarded · Defensive evasion")
-                  : v.verdict === "INSUFFICIENT_EVIDENCE" ? "Review · Insufficient evidence" : "Coached · Avoidable risk"}
-              </h3>
-              <p>Legacy telematics (g-only) vs. SAHAJ Causal · A threshold-only policy flags braking without context. {v.verdict === "DEFENSIVE_EVASION" ? "Defensive action carries zero penalty." : v.verdict === "INSUFFICIENT_EVIDENCE" ? "Insufficient evidence carries zero penalty." : "Coaching requires observed evidence."}</p>
-              {event.duplicate_of && <p>Previously reviewed · {event.duplicate_of}</p>}
+              <div className="verdict-head">
+                <h3
+                  className={
+                    v.verdict === "DEFENSIVE_EVASION" ? "green" : "orange"
+                  }
+                >
+                  {v.verdict === "DEFENSIVE_EVASION"
+                    ? (event.duplicate_of ? "Previously credited · Defensive evasion" : "Rewarded · Defensive evasion")
+                    : v.verdict === "INSUFFICIENT_EVIDENCE" ? "Review · Insufficient evidence" : "Coached · Avoidable risk"}
+                </h3>
+                <small>
+                  {v.inference_mode} · {v.latency_ms} ms · {(v.confidence * 100).toFixed(0)}%
+                </small>
+              </div>
+              {event.duplicate_of && <p className="muted-line">Previously reviewed · {event.duplicate_of}</p>}
               <p>{v.evidence_summary}</p>
-              <p>{v.coaching_note}</p>
-              <small>
-                {v.inference_mode} · {v.latency_ms} ms · confidence{" "}
-                {v.confidence.toFixed(2)}
-              </small>
-              <dl>
+              <p className="muted-line">{v.coaching_note}</p>
+              <dl className="spec-grid">
                 {Object.entries({
                   Clip: f.clip,
                   Trigger:
@@ -237,11 +237,10 @@ export function Stage2Fairness() {
             {event.friction ? (
               <div className="evidence">
                 <pre>{event.friction.raw_json}</pre>
-                <span className="green">Zero PII · DPDP Aligned</span>
-                <p>
-                  Demo field policy · coarse location and five-minute time
-                  bucket.
-                </p>
+                <div className="token-meta">
+                  <span className="green">Zero PII · DPDP Aligned</span>
+                  <small>Coarse H3 cell · 5-min bucket</small>
+                </div>
               </div>
             ) : (
               <p className="empty">

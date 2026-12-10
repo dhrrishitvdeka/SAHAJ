@@ -8,11 +8,19 @@ import "./style.css";
 
 import { StereoAlert } from "./audio/stereoAlert";
 
+const STAGES = [
+  ["01", "Driver attention"],
+  ["02", "Causal fairness"],
+  ["03", "Junction radar"],
+  ["04", "Zen map & PHYD"],
+] as const;
+
 function App() {
   const [audio] = useState(() => new StereoAlert());
   const [stage, setStage] = useState(1);
   return (
     <>
+      <div className="aurora" aria-hidden="true" />
       <header className="mast">
         <div className="brand">
           <svg viewBox="0 0 30 30" aria-hidden="true">
@@ -23,17 +31,8 @@ function App() {
           </svg>
           SAHAJ
         </div>
-        <span>Spatial attention &amp; hazard-aware joint vision</span>
-      </header>
-      <div className="shell">
         <nav aria-label="Vision engines">
-          <span className="navtitle">Control room</span>
-          {[
-            ["01", "Driver attention"],
-            ["02", "Causal fairness"],
-            ["03", "Junction radar"],
-            ["04", "Zen map & PHYD"],
-          ].map(([id, label]) => (
+          {STAGES.map(([id, label]) => (
             <button
               key={id}
               aria-current={stage === Number(id) ? "page" : undefined}
@@ -44,18 +43,18 @@ function App() {
             </button>
           ))}
         </nav>
-        <main>
-          {stage === 1 ? (
-            <Stage1GazeGate audio={audio} />
-          ) : stage === 2 ? (
-            <Stage2Fairness />
-          ) : stage === 3 ? (
-            <Stage3IcccBev />
-          ) : (
-            <Tier3ZenMap />
-          )}
-        </main>
-      </div>
+      </header>
+      <main>
+        {stage === 1 ? (
+          <Stage1GazeGate audio={audio} />
+        ) : stage === 2 ? (
+          <Stage2Fairness />
+        ) : stage === 3 ? (
+          <Stage3IcccBev />
+        ) : (
+          <Tier3ZenMap />
+        )}
+      </main>
     </>
   );
 }

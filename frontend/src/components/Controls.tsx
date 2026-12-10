@@ -90,12 +90,28 @@ export function Controls({
           </select>
         </label>
         <button
+          className="play-btn"
           disabled={pending || !frame?.clip}
           onClick={() =>
             change({ clip: frame?.clip ?? undefined, playing: !frame?.playing })
           }
         >
-          {frame?.playing ? "Ⅱ  Pause" : "▷  Play"}
+          {frame?.playing ? (
+            <>
+              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                <rect x="1.5" y="1" width="2.5" height="8" fill="currentColor" />
+                <rect x="6" y="1" width="2.5" height="8" fill="currentColor" />
+              </svg>
+              Pause
+            </>
+          ) : (
+            <>
+              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                <path d="M2 1.2 8.8 5 2 8.8Z" fill="currentColor" />
+              </svg>
+              Play
+            </>
+          )}
         </button>
         {Boolean(frame?.duration_sec) && (
           <label className="seek">
@@ -122,10 +138,12 @@ export function Heading({
   title,
   subtitle,
   connection,
+  actions,
 }: {
   title: string;
   subtitle: string;
   connection: string;
+  actions?: React.ReactNode;
 }) {
   return (
     <div className="heading">
@@ -133,14 +151,17 @@ export function Heading({
         <h1>{title}</h1>
         <p>{subtitle}</p>
       </div>
-      <span className={"connection " + connection}>
-        <i />
-        {connection === "online"
-          ? "Bus connected"
-          : connection === "connecting"
-            ? "Connecting"
-            : "Bus offline"}
-      </span>
+      <div className="heading-actions">
+        {actions}
+        <span className={"connection " + connection}>
+          <i />
+          {connection === "online"
+            ? "Bus connected"
+            : connection === "connecting"
+              ? "Connecting"
+              : "Bus offline"}
+        </span>
+      </div>
     </div>
   );
 }
