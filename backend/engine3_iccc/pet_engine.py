@@ -76,7 +76,7 @@ class PETEngine:
             if not (other.crossed_in and other.crossed_out and visit.crossed_in):
                 self.unverified_candidates += 1
                 continue
-            if self.associated.get(pair, 0) >= 3:
+            if self.associated.get(pair, (0, 0.0))[0] >= 3:
                 continue
             visit.candidates.append(
                 (
@@ -97,7 +97,11 @@ class PETEngine:
             )
 
     def update(self, tracks, t):
-        associated = {}
+        associated = {
+            pair: (cnt, last_t)
+            for pair, (cnt, last_t) in self.associated.items()
+            if cnt >= 3 and t - last_t <= 2.0
+        }
         for a, b in combinations(tracks, 2):
             classes = {a["cls"], b["cls"]}
             if "person" not in classes or classes.isdisjoint({"motorcycle", "bicycle"}):
@@ -110,7 +114,8 @@ class PETEngine:
                 and angle_diff(a["heading_deg"], b["heading_deg"]) <= 25
             ):
                 pair = tuple(sorted((a["track_id"], b["track_id"])))
-                associated[pair] = self.associated.get(pair, 0) + 1
+                prev_cnt = self.associated.get(pair, (0, t))[0]
+                associated[pair] = (prev_cnt + 1, t)
         self.associated = associated
         current = {}
         transitions = []
@@ -144,7 +149,7 @@ class PETEngine:
                         pair = tuple(sorted(event["track_ids"]))
                         if (
                             event["timestamp"] - self.pairs.get(pair, float("-inf")) < 5
-                            or associated.get(pair, 0) >= 3
+                            or associated.get(pair, (0, 0.0))[0] >= 3
                         ):
                             continue
                         self.pairs[pair] = event["timestamp"]

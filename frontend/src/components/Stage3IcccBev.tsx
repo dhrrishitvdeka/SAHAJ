@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../api";
 import { useWebSocket } from "../hooks/useWebSocket";
 import { Controls, Feed, Heading } from "./Controls";
-import { BevRadar, colors } from "./BevRadar";
+import { BevRadar, colors, useSignalAdvisory } from "./BevRadar";
 import type { Engine3Frame, JunctionResponse, Point } from "../types/sahaj";
 
 export function Stage3IcccBev() {
@@ -15,16 +15,24 @@ export function Stage3IcccBev() {
 
   const { data, connection } = useWebSocket<Engine3Frame>("/ws/engine3");
   useEffect(() => {
+    setReplay(null);
+    setReplayError("");
+  }, [data?.clip]);
+  useEffect(() => {
     if ((data?.promoted_count ?? 0) === 0) {
       setReplay(null);
       setReplayError("");
     }
-  }, [data?.clip, data?.promoted_count]);
+  }, [data?.promoted_count]);
   const [info, setInfo] = useState<JunctionResponse | null>(null),
     [error, setError] = useState(""),
     [editing, edit] = useState(false);
   const [points, setPoints] = useState<Point[]>([]),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [showLanes, setShowLanes] = useState(true),
+    [showTrails, setShowTrails] = useState(true),
+    [showIds, setShowIds] = useState(false);
+  const advice = useSignalAdvisory(data);
   const drag = useRef<number | null>(null);
   const refresh = async () => {
     const result = await api<JunctionResponse>("/api/engine3/config");
@@ -199,15 +207,77 @@ export function Stage3IcccBev() {
         </article>
         <article>
           <h2>
-            Metric BEV <small>{data?.tracks?.length ?? 0} tracks · {data?.lanes?.length ?? 0} virtual lanes</small>
+            Metric BEV{" "}
+            <small>
+              {data?.tracks?.length ?? 0} tracks ·{" "}
+              {(data?.lanes?.length ?? 0) > 3
+                ? `top 3 of ${data?.lanes?.length} lanes`
+                : `${data?.lanes?.length ?? 0} virtual lanes`}
+            </small>
           </h2>
-          {config && <BevRadar frame={data} config={config} />}
-          <div className="legend">
-            {Object.entries(colors).map(([key, color]) => (
-              <span key={key} style={{ color }}>
-                ▪ {key.replace("_", " ")}
-              </span>
-            ))}
+          {advice.length > 0 && (
+            <div className="signal-strip" aria-label="Read-only signal timing advisory">
+              {advice.map((dir) => (
+                <div key={dir.key} className={`signal-cell signal-${dir.action.toLowerCase()}`}>
+                  <span className="signal-dir">
+                    <i>{dir.arrow}</i> {dir.label}
+                  </span>
+                  <strong className="signal-time">
+                    {dir.action === "GO"
+                      ? `GO · ${dir.seconds}s`
+                      : dir.action === "HOLD"
+                        ? `HOLD · ${dir.seconds}s`
+                        : `WAIT · ${dir.seconds}s`}
+                  </strong>
+                  <small>{dir.reason}</small>
+                </div>
+              ))}
+            </div>
+          )}
+          {config && (
+            <BevRadar
+              frame={data}
+              config={config}
+              advice={advice}
+              showLanes={showLanes}
+              showTrails={showTrails}
+              showIds={showIds}
+            />
+          )}
+          <div className="legend bev-foot">
+            <div className="bev-classes">
+              {Object.entries(colors).map(([key, color]) => (
+                <span key={key} style={{ color }}>
+                  ▪ {key.replace("_", " ")}
+                </span>
+              ))}
+            </div>
+            <div className="bev-toggles" role="group" aria-label="Map layers">
+              <button
+                type="button"
+                className={showLanes ? "chip on" : "chip"}
+                aria-pressed={showLanes}
+                onClick={() => setShowLanes((v) => !v)}
+              >
+                Lanes
+              </button>
+              <button
+                type="button"
+                className={showTrails ? "chip on" : "chip"}
+                aria-pressed={showTrails}
+                onClick={() => setShowTrails((v) => !v)}
+              >
+                Trails
+              </button>
+              <button
+                type="button"
+                className={showIds ? "chip on" : "chip"}
+                aria-pressed={showIds}
+                onClick={() => setShowIds((v) => !v)}
+              >
+                IDs
+              </button>
+            </div>
           </div>
         </article>
       </section>

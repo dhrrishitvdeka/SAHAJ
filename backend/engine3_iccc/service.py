@@ -56,7 +56,7 @@ class Engine3:
     def frame(self, frame, t):
         if self.tracker is None:
             self.tracker = Tracker(
-                self.model_dir, conf=0.16, imgsz=640, per_class=True
+                self.model_dir, conf=0.16, imgsz=640, per_class=True, high_res=True
             )
         tracks, active = [], set()
         display = frame.copy()
@@ -95,10 +95,11 @@ class Engine3:
                     "footprint_w_m": width,
                 }
             )
-            path = self.paths.setdefault(idx, deque(maxlen=400))
-            self.paths.move_to_end(idx)
-            if not path or hypot(x - path[-1][0], y - path[-1][1]) >= 0.25:
-                path.append((x, y))
+            if cls != "person":
+                path = self.paths.setdefault(idx, deque(maxlen=400))
+                self.paths.move_to_end(idx)
+                if not path or hypot(x - path[-1][0], y - path[-1][1]) >= 0.25:
+                    path.append((x, y))
             a, b, c, d = map(int, box)
             cv2.rectangle(display, (a, b), (c, d), (220, 180, 70), 1)
             cv2.circle(display, (int(px), int(py)), 3, (163, 229, 0), -1)

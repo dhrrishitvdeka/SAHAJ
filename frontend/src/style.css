@@ -724,7 +724,111 @@ p[role="alert"] {
   transform: translateX(-50%);
 }
 
-/* Stage 3 BEV, Phase Pressure & Conflict Replay */
+/* Stage 3 BEV, Signal Timing Strip, Phase Pressure & Conflict Replay */
+.signal-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-bottom: 1px solid var(--hairline);
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.signal-cell {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 9px 14px;
+  border-left: 2px solid transparent;
+}
+
+.signal-cell + .signal-cell {
+  border-left: 1px solid var(--hairline);
+}
+
+.signal-go {
+  background: rgba(34, 197, 94, 0.055);
+}
+
+.signal-go .signal-time {
+  color: var(--signal-ok);
+}
+
+.signal-wait {
+  background: rgba(245, 158, 11, 0.05);
+}
+
+.signal-wait .signal-time {
+  color: var(--signal-warn);
+}
+
+.signal-hold {
+  background: rgba(239, 68, 68, 0.065);
+}
+
+.signal-hold .signal-time {
+  color: var(--signal-crit);
+}
+
+.signal-dir {
+  font: 500 12px var(--font-sans);
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.signal-dir i {
+  font-style: normal;
+  color: var(--ink-secondary);
+  margin-right: 3px;
+}
+
+.signal-time {
+  font: 600 12px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.signal-cell small {
+  width: 100%;
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+
+.bev-foot {
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.bev-classes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.bev-toggles {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.chip {
+  padding: 3px 10px;
+  font: 500 10.5px var(--font-mono);
+  color: var(--ink-muted);
+  background: rgba(255, 255, 255, 0.03);
+  border-color: rgba(255, 255, 255, 0.09);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.chip.on {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
 .bev {
   position: relative;
   background: var(--well);
@@ -1183,8 +1287,13 @@ article video {
   .split,
   .replay-frames,
   .route-pair,
-  .spec-grid {
+  .spec-grid,
+  .signal-strip {
     grid-template-columns: 1fr;
+  }
+  .signal-cell + .signal-cell {
+    border-left: 0;
+    border-top: 1px solid var(--hairline);
   }
   .route-pair > div + div {
     border-left: 0;
