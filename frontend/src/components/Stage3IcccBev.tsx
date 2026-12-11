@@ -10,7 +10,7 @@ export function Stage3IcccBev() {
   const [replayError,setReplayError] = useState("");
   async function inspect(id:string) {
     try {setReplay(await api("/api/engine3/conflict/"+id));setReplayError("");}
-    catch(e){setReplay(null);setReplayError(String(e));}
+    catch(e){setReplay(null);setReplayError(errorMessage(e));}
   }
 
   const { data, connection } = useWebSocket<Engine3Frame>("/ws/engine3");
@@ -34,10 +34,14 @@ export function Stage3IcccBev() {
     [showIds, setShowIds] = useState(false);
   const advice = useSignalAdvisory(data);
   const drag = useRef<number | null>(null);
-  const refresh = async () => {
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  const refresh = async (forcePoints = false) => {
     const result = await api<JunctionResponse>("/api/engine3/config");
     setInfo(result);
-    setPoints(result.config.image_points);
+    if (forcePoints || !editingRef.current) {
+      setPoints(result.config.image_points);
+    }
     setError("");
   };
   useEffect(() => {
@@ -51,7 +55,7 @@ export function Stage3IcccBev() {
         junction: info.junction,
         image_points: points,
       });
-      await refresh();
+      await refresh(true);
       edit(false);
     } catch (e) {
       setError(errorMessage(e));

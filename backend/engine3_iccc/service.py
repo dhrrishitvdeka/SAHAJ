@@ -35,7 +35,20 @@ class Engine3:
         self.metric_to_geo = geo @ np.linalg.inv(h) if geo is not None else None
         xs = [p[0] for p in config["ground_points"]]
         ys = [p[1] for p in config["ground_points"]]
-        self.roi_bounds = (min(xs) - 2.5, max(xs) + 4.0, min(ys) - 4.5, max(ys) + 1.5)
+        zone_pts = [
+            p
+            for group in ("approaches", "exits")
+            for poly in config.get(group, {}).values()
+            for p in poly
+        ]
+        zxs = [p[0] for p in zone_pts]
+        zys = [p[1] for p in zone_pts]
+        self.roi_bounds = (
+            min([min(xs) - 2.5, *zxs]),
+            max([max(xs) + 4.0, *zxs]),
+            min([min(ys) - 4.5, *zys]),
+            max([max(ys) + 1.5, *zys]),
+        )
         self.reset()
 
     def reset(self):
@@ -45,6 +58,7 @@ class Engine3:
         self.next_cluster = 0.0
         self.paths, self.motion = OrderedDict(), {}
         self.headings = {}
+        self.last_seen = {}
         self.evidence = OrderedDict()
         self.promoted_count = 0
         self.events = deque(maxlen=24)
@@ -72,14 +86,23 @@ class Engine3:
             if not (min_x <= x <= max_x and min_y <= y <= max_y):
                 continue
             active.add(idx)
-            history = self.motion.setdefault(idx, deque(maxlen=5))
+            self.last_seen[idx] = t
+            history = self.motion.setdefault(idx, deque(maxlen=24))
             if history:
                 x = 0.35 * x + 0.65 * history[-1][0]
                 y = 0.35 * y + 0.65 * history[-1][1]
             history.append((x, y, t))
+            while len(history) > 2 and t - history[1][2] > 0.5:
+                history.popleft()
             dx, dy, dt = x - history[0][0], y - history[0][1], t - history[0][2]
             if hypot(dx, dy) >= 0.5:
                 self.headings[idx] = degrees(atan2(dy, dx))
+            elif idx not in self.headings and idx in self.paths and len(self.paths[idx]) >= 2:
+                px0, py0 = self.paths[idx][-1]
+                for ax, ay in reversed(self.paths[idx]):
+                    if hypot(px0 - ax, py0 - ay) >= 0.5:
+                        self.headings[idx] = degrees(atan2(py0 - ay, px0 - ax))
+                        break
             heading = self.headings.get(idx, 0.0)
             length, width = FOOTPRINTS[cls]
             tracks.append(
@@ -112,9 +135,13 @@ class Engine3:
                 (230, 235, 245),
                 1,
             )
-        for idx in self.motion.keys() - active:
-            self.motion.pop(idx)
-            self.headings.pop(idx, None)
+        for idx in list(self.motion):
+            if idx not in active and (
+                t - self.last_seen.get(idx, t) > 0.5 or t < self.last_seen.get(idx, t)
+            ):
+                self.motion.pop(idx, None)
+                self.headings.pop(idx, None)
+                self.last_seen.pop(idx, None)
         while len(self.paths) > max(200, len(active)):
             self.paths.popitem(last=False)
         if self.future and self.future.done():
@@ -151,9 +178,12 @@ class Engine3:
                     self.evidence.popitem(last=False)
             self.promoted_count += 1
             if self.metric_to_geo is not None:
-                event["lat"], event["lng"] = project(
-                    self.metric_to_geo, (event["x_m"], event["y_m"])
-                )
+                try:
+                    event["lat"], event["lng"] = project(
+                        self.metric_to_geo, (event["x_m"], event["y_m"])
+                    )
+                except ValueError:
+                    pass
             self.events.append(event)
             self.on_pet(dict(event))
         return display, {

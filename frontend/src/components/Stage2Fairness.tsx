@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useWebSocket } from "../hooks/useWebSocket";
 import { Controls, Feed, Heading } from "./Controls";
 import { api, errorMessage } from "../api";
@@ -31,7 +31,22 @@ export function ReceiptCheck({ id, receipt }: { id: string; receipt: string }) {
 export function Stage2Fairness() {
   const { data, connection } = useWebSocket<BrakeFrame>("/ws/engine2");
   const [error, setError] = useState(""),
-    [pending, busy] = useState(false);
+    [pending, busy] = useState(false),
+    [submittedId, setSubmittedId] = useState<string | null>(null);
+  useEffect(() => {
+    if (
+      submittedId &&
+      (data?.processing ||
+        data?.event?.event_id === submittedId ||
+        Boolean(data?.event_error))
+    ) {
+      setSubmittedId(null);
+    }
+  }, [submittedId, data?.processing, data?.event?.event_id, data?.event_error]);
+  useEffect(() => {
+    setSubmittedId(null);
+  }, [data?.clip]);
+  const reviewing = Boolean(data?.processing || submittedId);
   const event = data?.event,
     v = event?.verdict,
     f = event?.telemetry;
@@ -70,7 +85,8 @@ export function Stage2Fairness() {
   async function trigger() {
     busy(true);
     try {
-      await api("/api/engine2/trigger", {});
+      const res = await api<{ event_id: string }>("/api/engine2/trigger", {});
+      setSubmittedId(res.event_id);
       setError("");
     } catch (e) {
       setError(errorMessage(e));
@@ -86,7 +102,10 @@ export function Stage2Fairness() {
         playing: false,
         seek_sec: ts,
       });
-      await api("/api/engine2/trigger", { timestamp: ts });
+      const res = await api<{ event_id: string }>("/api/engine2/trigger", {
+        timestamp: ts,
+      });
+      setSubmittedId(res.event_id);
       setError("");
     } catch (e) {
       setError(errorMessage(e));
@@ -104,14 +123,14 @@ export function Stage2Fairness() {
       <Controls engine="engine2" frame={data}>
         <button
           className="accent"
-          disabled={pending || data?.processing || data?.timestamp == null}
+          disabled={pending || reviewing || data?.timestamp == null}
           onClick={trigger}
         >
-          {data?.processing ? "Reviewing evidence…" : "Trigger harsh brake"}
+          {reviewing ? "Reviewing evidence…" : "Trigger harsh brake"}
         </button>
         {data?.peak_brake_ts != null && (
           <button
-            disabled={pending || data?.processing || data?.timestamp == null}
+            disabled={pending || reviewing || data?.timestamp == null}
             onClick={() => jumpAndTrigger(data.peak_brake_ts!)}
           >
             Jump &amp; Trigger Peak Brake ({data.peak_brake_ts.toFixed(1)}s)
@@ -314,10 +333,11 @@ export function Stage2Fairness() {
                       : f.lead_vehicle_ttc_t_minus_2s.toFixed(2) + " s",
                   Cause: v.root_cause.replaceAll("_", " "),
                   "Fault estimate": v.driver_fault_score.toFixed(2) + " / 1",
-                  "Skill adjustment":
-                    (v.defensive_skill_delta >= 0 ? "+" : "") +
-                    v.defensive_skill_delta +
-                    " points",
+                  "Skill adjustment": event.duplicate_of
+                    ? "0 points (already credited)"
+                    : (v.defensive_skill_delta >= 0 ? "+" : "") +
+                      v.defensive_skill_delta +
+                      " points",
                 }).map(([k, n]) => (
                   <div key={k}>
                     <dt>{k}</dt>

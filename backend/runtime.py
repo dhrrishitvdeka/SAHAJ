@@ -1,6 +1,6 @@
 import logging
 from pathlib import Path
-from threading import Condition, Event, RLock, Thread
+from threading import Condition, Event, Lock, RLock, Thread
 from time import monotonic
 
 import cv2
@@ -119,9 +119,14 @@ class SequentialVideoSource:
                     cap.set(cv2.CAP_PROP_POS_FRAMES, target)
                     ok, frame = cap.read()
                     if not ok:
-                        raise OSError("Capture stopped delivering frames")
-                    pos = cap.get(cv2.CAP_PROP_POS_FRAMES)
-                    idx = max(0, int(round(pos)) - 1) if pos > 0 else target
+                        cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                        ok, frame = cap.read()
+                        if not ok:
+                            raise OSError("Capture stopped delivering frames")
+                        idx = 0
+                    else:
+                        pos = cap.get(cv2.CAP_PROP_POS_FRAMES)
+                        idx = max(0, int(round(pos)) - 1) if pos > 0 else target
                     stamp = idx / fps
                     frame_idx = idx + 1
                 else:
@@ -160,6 +165,7 @@ class Channel:
     def __init__(self, engine, schema, on_epoch=None):
         self.engine, self.schema = engine, schema
         self.lock = RLock()
+        self._pub_lock = Lock()
         self.stop = Event()
         self.source = None
         self.clip = None
@@ -175,8 +181,12 @@ class Channel:
 
     def viewer(self, delta):
         with self.lock:
-            self.viewers += delta
+            self.viewers = max(0, self.viewers + delta)
             if self.viewers == 0 and self.source and self.source.playing:
+                if isinstance(self.engine, Engine1):
+                    for idx in tuple(self.engine.gate.memory):
+                        self.engine.gate.close(idx)
+                    self.recent_audio = ()
                 self.source.control(False)
 
     def control(self, path: Path | None, playing, seek):
@@ -186,12 +196,14 @@ class Channel:
             ):
                 if self.source:
                     self.source.close()
-                self.source = (
+                new_source = (
                     SequentialVideoSource(path)
                     if isinstance(self.engine, Engine3)
                     else VideoSource(path)
                 )
-                self.clip = path.name
+                with self._pub_lock:
+                    self.source = new_source
+                    self.clip = path.name
                 self.clear()
             if self.source is None:
                 raise ValueError("Select a clip first")
@@ -212,7 +224,8 @@ class Channel:
     def clear(self):
         self.engine.reset()
         self.recent_audio = ()
-        self.packet, self.image, self.error, self.current_epoch = {}, None, None, None
+        with self._pub_lock:
+            self.packet, self.image, self.error, self.current_epoch = {}, None, None, None
 
     def _run(self):
         source, seq = None, -1
@@ -225,8 +238,9 @@ class Channel:
                 if source is not self.source:
                     continue
                 if source.error:
-                    self.error = source.error
-                    self.image, self.packet = None, {}
+                    with self._pub_lock:
+                        self.error = source.error
+                        self.image, self.packet = None, {}
                     return
                 if item is None or source.epoch != item.epoch:
                     continue
@@ -237,7 +251,8 @@ class Channel:
                         if self.on_epoch:
                             self.on_epoch(self.clip)
                         self.recent_audio = ()
-                        self.packet = {}
+                        with self._pub_lock:
+                            self.packet = {}
                         self.current_epoch = item.epoch
                     if isinstance(self.engine, Engine1):
                         image, data = self.engine.road(item.image, item.time)
@@ -245,7 +260,7 @@ class Channel:
                         image, data = self.engine.frame(item.image, item.time)
                     if source.epoch != item.epoch:
                         continue
-                    self.packet = self.schema.model_validate(data).model_dump(
+                    published = self.schema.model_validate(data).model_dump(
                         mode="json", exclude_none=False
                     )
                     if isinstance(self.engine, Engine1):
@@ -255,22 +270,27 @@ class Channel:
                         )
                         if source.playing:
                             self.recent_audio += tuple(
-                                (now, cmd) for cmd in self.packet["audio_cmd"]
+                                (now, cmd) for cmd in published["audio_cmd"]
                             )
-                    self.image = jpeg(image)
+                    encoded = jpeg(image)
+                    with self._pub_lock:
+                        self.packet = published
+                        self.image = encoded
                     processed = True
                 except Exception as exc:
                     logger.exception("Frame processing failed for %s", self.clip)
-                    self.error = f"{type(exc).__name__}: {exc}"
-                    self.image, self.packet = None, {}
+                    with self._pub_lock:
+                        self.error = f"{type(exc).__name__}: {exc}"
+                        self.image, self.packet = None, {}
                     source.control(False)
                     return
             if processed and isinstance(self.engine, Engine3):
                 self.stop.wait(0.015)
 
     def snapshot(self):
-        # The worker publishes complete dictionaries and JPEGs by reference.
-        src, data, err = self.source, self.packet, self.error
+        # Atomically read published references without contending on inference lock.
+        with self._pub_lock:
+            src, clip, data, err = self.source, self.clip, self.packet, self.error
         playing = bool(src and src.playing and not err)
         status = (
             "error"
@@ -288,7 +308,7 @@ class Channel:
             status=status,
             error=err,
             playing=playing,
-            clip=self.clip,
+            clip=clip,
             position_sec=data.get("timestamp", 0),
             duration_sec=src.duration if src else 0,
         )
