@@ -1,5 +1,171 @@
-import { useEffect, useRef, useState } from "react";
-import type { Engine3Frame, Junction, Point, RoadClass } from "../types/sahaj";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { Engine3Frame, Junction, Phase, Point, RoadClass } from "../types/sahaj";
+
+export interface DirectionAdvice {
+  key: string;
+  label: string;
+  arrow: string;
+  action: "GO" | "WAIT" | "HOLD";
+  seconds: number;
+  reason: string;
+}
+
+interface PhaseMeta {
+  key: string;
+  label: string;
+  arrow: string;
+}
+
+function phaseMeta(p: Phase, idx: number): PhaseMeta {
+  const id = p.phase_id.toLowerCase();
+  if (id.includes("north")) return { key: "north", label: "North → South", arrow: "↓" };
+  if (id.includes("west")) return { key: "west", label: "West → East", arrow: "→" };
+  if (id.includes("east")) return { key: "east", label: "East → West", arrow: "←" };
+  if (id.includes("south")) return { key: "south", label: "South → North", arrow: "↑" };
+  return { key: p.phase_id, label: p.phase_id, arrow: idx ? "→" : "↓" };
+}
+
+function round5(s: number) {
+  return Math.max(15, Math.min(40, Math.round(s / 5) * 5));
+}
+
+/**
+ * Hysteretic, minimum-hold read-only Max-Pressure timing controller.
+ * Latches each phase for its full split and counts down smoothly on clip time
+ * so single-frame occupancy jitter never causes flickering GO/WAIT flips.
+ */
+export function useSignalAdvisory(frame: Engine3Frame | null): DirectionAdvice[] {
+  const ctrl = useRef<{
+    clip: string | null | undefined;
+    lastTs: number;
+    activeIdx: 0 | 1;
+    startedAt: number;
+    duration: number;
+    emaPressure: [number, number];
+    emaDown: [number, number];
+    spillSince: [number | null, number | null];
+    spillLatched: [boolean, boolean];
+    lastAdvice: DirectionAdvice[];
+  }>({
+    clip: null,
+    lastTs: -1,
+    activeIdx: 0,
+    startedAt: 0,
+    duration: 25,
+    emaPressure: [0, 0],
+    emaDown: [0, 0],
+    spillSince: [null, null],
+    spillLatched: [false, false],
+    lastAdvice: [],
+  });
+
+  const clip = frame?.clip;
+  const ts = frame?.timestamp ?? -1;
+  const phases = frame?.phases;
+
+  return useMemo(() => {
+    if (!phases || phases.length < 2) return [];
+    const a = phases[0],
+      b = phases[1];
+    const st = ctrl.current;
+    const nowTs = Math.max(0, ts);
+
+    // Same clip & exact timestamp (e.g., React StrictMode re-render or UI state toggle): reuse cached output
+    if (clip === st.clip && nowTs === st.lastTs && st.lastAdvice.length === 2) {
+      return st.lastAdvice;
+    }
+
+    // Reset controller on clip change or any seek/loop jump (backward OR forward > 1.5s)
+    if (clip !== st.clip || st.lastTs < 0 || Math.abs(nowTs - st.lastTs) > 1.5) {
+      st.clip = clip;
+      st.lastTs = nowTs;
+      st.emaPressure = [a.pressure, b.pressure];
+      st.emaDown = [a.downstream_occ, b.downstream_occ];
+      st.spillSince = [
+        a.spillback_active ? nowTs : null,
+        b.spillback_active ? nowTs : null,
+      ];
+      st.spillLatched = [a.spillback_active, b.spillback_active];
+      st.activeIdx = a.spillback_active && !b.spillback_active ? 1 : 0;
+      st.startedAt = nowTs;
+      st.duration = 25;
+    } else if (nowTs > st.lastTs) {
+      st.lastTs = nowTs;
+      const alpha = 0.15;
+      st.emaPressure[0] = alpha * a.pressure + (1 - alpha) * st.emaPressure[0];
+      st.emaPressure[1] = alpha * b.pressure + (1 - alpha) * st.emaPressure[1];
+      st.emaDown[0] = alpha * a.downstream_occ + (1 - alpha) * st.emaDown[0];
+      st.emaDown[1] = alpha * b.downstream_occ + (1 - alpha) * st.emaDown[1];
+
+      // Schmitt-trigger spillback detection: >=0.75 sustained 1.2s to latch, <0.58 to clear
+      for (const i of [0, 1] as const) {
+        const p = i === 0 ? a : b;
+        if (p.spillback_active || st.emaDown[i] >= 0.75) {
+          if (st.spillSince[i] === null) st.spillSince[i] = nowTs;
+          if (nowTs - st.spillSince[i]! >= 1.2) st.spillLatched[i] = true;
+        } else if (st.emaDown[i] < 0.58) {
+          st.spillSince[i] = null;
+          st.spillLatched[i] = false;
+        }
+      }
+
+      const elapsed = nowTs - st.startedAt;
+      const other: 0 | 1 = st.activeIdx === 0 ? 1 : 0;
+      const activeSpilled = st.spillLatched[st.activeIdx] && !st.spillLatched[other];
+
+      if (activeSpilled && elapsed >= 4.0) {
+        // Active exit entered sustained spillback -> safely hand over to the clear direction
+        st.activeIdx = other;
+        st.startedAt = nowTs;
+        st.duration = 30;
+      } else if (elapsed >= st.duration) {
+        if (st.spillLatched[other] && !st.spillLatched[st.activeIdx]) {
+          // Never switch INTO a congested exit -> extend current clear phase
+          st.startedAt = nowTs;
+          st.duration = 15;
+        } else {
+          st.activeIdx = other;
+          st.startedAt = nowTs;
+          const wAct = 0.2 + st.emaPressure[other];
+          const wWait = 0.2 + st.emaPressure[st.activeIdx === 0 ? 1 : 0];
+          st.duration = round5(50 * (wAct / (wAct + wWait)));
+        }
+      }
+    }
+
+    const m0 = phaseMeta(a, 0);
+    const m1 = phaseMeta(b, 1);
+    const rem = Math.max(1, Math.ceil(st.duration - Math.max(0, nowTs - st.startedAt)));
+
+    const next: DirectionAdvice[] =
+      st.spillLatched[0] && st.spillLatched[1]
+        ? [
+            { ...m0, action: "HOLD", seconds: rem, reason: "Exit congested" },
+            { ...m1, action: "HOLD", seconds: rem, reason: "Exit congested" },
+          ]
+        : [0, 1].map((idx) => {
+            const m = idx === 0 ? m0 : m1;
+            if (idx === st.activeIdx) {
+              return { ...m, action: "GO", seconds: rem, reason: "Clear to move" };
+            }
+            if (st.spillLatched[idx]) {
+              return { ...m, action: "HOLD", seconds: rem, reason: "Exit congested" };
+            }
+            return { ...m, action: "WAIT", seconds: rem, reason: "Next phase" };
+          });
+
+    st.lastAdvice = next;
+    return next;
+  }, [clip, ts, phases]);
+}
+
+function laneLength(points: Point[]) {
+  let sum = 0;
+  for (let i = 1; i < points.length; i++) {
+    sum += Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]);
+  }
+  return sum;
+}
 
 export const colors: Record<RoadClass, string> = {
   person: "#fbbf24",
@@ -21,9 +187,17 @@ function hexAlpha(hex: string, alpha: number) {
 export function BevRadar({
   frame,
   config,
+  advice = [],
+  showLanes = true,
+  showTrails = true,
+  showIds = false,
 }: {
   frame: Engine3Frame | null;
   config: Junction;
+  advice?: DirectionAdvice[];
+  showLanes?: boolean;
+  showTrails?: boolean;
+  showIds?: boolean;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const hits = useRef<{ x: number; y: number; text: string }[]>([]);
@@ -162,98 +336,131 @@ export function BevRadar({
         }
       }
 
-      // 3. Approach (IN) & Exit (OUT) zones with non-colliding corner tags
+      // 3. Approach (IN) & Exit (OUT) zones tinted by latched signal timing advisory
+      const adviceByKey = new Map(advice.map((item) => [item.key, item]));
       for (const [zones, kind, stroke, fill, textCol] of [
         [
           config.approaches,
           "IN",
-          "rgba(96, 165, 250, 0.32)",
-          "rgba(96, 165, 250, 0.045)",
+          "rgba(96, 165, 250, 0.28)",
+          "rgba(96, 165, 250, 0.04)",
           "rgba(147, 197, 253, 0.65)",
         ],
         [
           config.exits,
           "OUT",
-          "rgba(167, 139, 250, 0.28)",
-          "rgba(167, 139, 250, 0.04)",
-          "rgba(196, 181, 253, 0.6)",
+          "rgba(167, 139, 250, 0.22)",
+          "rgba(167, 139, 250, 0.03)",
+          "rgba(196, 181, 253, 0.55)",
         ],
       ] as const) {
         Object.entries(zones).forEach(([name, poly]) => {
+          const adv = kind === "IN" ? adviceByKey.get(name.toLowerCase()) : undefined;
+          const zStroke = adv
+            ? adv.action === "GO"
+              ? "rgba(34, 197, 94, 0.45)"
+              : adv.action === "HOLD"
+                ? "rgba(239, 68, 68, 0.45)"
+                : "rgba(245, 158, 11, 0.42)"
+            : stroke;
+          const zFill = adv
+            ? adv.action === "GO"
+              ? "rgba(34, 197, 94, 0.06)"
+              : adv.action === "HOLD"
+                ? "rgba(239, 68, 68, 0.065)"
+                : "rgba(245, 158, 11, 0.055)"
+            : fill;
+          const zText = adv
+            ? adv.action === "GO"
+              ? "rgba(74, 222, 128, 0.9)"
+              : adv.action === "HOLD"
+                ? "rgba(252, 165, 165, 0.9)"
+                : "rgba(252, 211, 77, 0.9)"
+            : textCol;
           tracePoly(poly);
           ctx.closePath();
-          ctx.fillStyle = fill;
+          ctx.fillStyle = zFill;
           ctx.fill();
-          ctx.strokeStyle = stroke;
+          ctx.strokeStyle = zStroke;
           ctx.lineWidth = 1;
           ctx.stroke();
           const screenPts = poly.map(pos);
           const minPx = Math.min(...screenPts.map((p) => p[0]));
           const minPy = Math.min(...screenPts.map((p) => p[1]));
-          ctx.fillStyle = textCol;
+          ctx.fillStyle = zText;
           ctx.font = "500 9.5px IBM Plex Mono, monospace";
           ctx.textAlign = "left";
-          ctx.fillText(`${name.toUpperCase()} · ${kind}`, minPx + 6, minPy + 12);
+          const label = adv
+            ? `${name.toUpperCase()} · ${adv.action} ${adv.seconds}s`
+            : `${name.toUpperCase()} · ${kind}`;
+          ctx.fillText(label, minPx + 6, minPy + 12);
         });
       }
 
-      // 4. Smooth directional virtual lanes with flow chevrons
-      for (const lane of frame?.lanes ?? []) {
-        if (lane.points.length < 2) continue;
-        traceSmooth(lane.points);
-        ctx.strokeStyle = "rgba(34, 197, 94, 0.075)";
-        ctx.lineWidth = Math.min(34, Math.max(10, 1.5 * lane.half_width_m * k));
-        ctx.lineCap = "round";
-        ctx.lineJoin = "round";
-        ctx.stroke();
-
-        traceSmooth(lane.points);
-        ctx.strokeStyle = "rgba(34, 197, 94, 0.72)";
-        ctx.lineWidth = 1.35;
-        ctx.setLineDash([5, 5]);
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        // Flow direction chevrons along the lane
-        const midIdx = Math.floor(lane.points.length / 2);
-        for (const ci of [midIdx, lane.points.length - 1]) {
-          const prev = pos(lane.points[Math.max(0, ci - 1)]);
-          const curr = pos(lane.points[ci]);
-          const ang = Math.atan2(curr[1] - prev[1], curr[0] - prev[0]);
-          ctx.save();
-          ctx.translate(curr[0], curr[1]);
-          ctx.rotate(ang);
-          ctx.beginPath();
-          ctx.moveTo(-5, -3.5);
-          ctx.lineTo(1, 0);
-          ctx.lineTo(-5, 3.5);
-          ctx.strokeStyle = "#22c55e";
-          ctx.lineWidth = 1.5;
+      // 4. Top 3 cleanest directional virtual lanes (decluttered)
+      if (showLanes) {
+        const topLanes = [...(frame?.lanes ?? [])]
+          .filter((l) => l.points.length >= 2)
+          .sort((a, b) => laneLength(b.points) - laneLength(a.points))
+          .slice(0, 3);
+        for (const lane of topLanes) {
+          traceSmooth(lane.points);
+          ctx.strokeStyle = "rgba(34, 197, 94, 0.045)";
+          ctx.lineWidth = Math.min(24, Math.max(8, 1.15 * lane.half_width_m * k));
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
           ctx.stroke();
-          ctx.restore();
+
+          traceSmooth(lane.points);
+          ctx.strokeStyle = "rgba(34, 197, 94, 0.62)";
+          ctx.lineWidth = 1.25;
+          ctx.setLineDash([5, 5]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          const midIdx = Math.floor(lane.points.length / 2);
+          for (const ci of [midIdx, lane.points.length - 1]) {
+            const prev = pos(lane.points[Math.max(0, ci - 1)]);
+            const curr = pos(lane.points[ci]);
+            const ang = Math.atan2(curr[1] - prev[1], curr[0] - prev[0]);
+            ctx.save();
+            ctx.translate(curr[0], curr[1]);
+            ctx.rotate(ang);
+            ctx.beginPath();
+            ctx.moveTo(-5, -3.5);
+            ctx.lineTo(1, 0);
+            ctx.lineTo(-5, 3.5);
+            ctx.strokeStyle = "#22c55e";
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+            ctx.restore();
+          }
         }
       }
 
       // 5. Fading motion trails behind active tracks
-      for (const v of frame?.tracks ?? []) {
-        const pts = trails.current.get(v.track_id);
-        if (!pts || pts.length < 2) continue;
-        const col = colors[v.cls];
-        for (let i = 1; i < pts.length; i++) {
-          const a = pos(pts[i - 1]);
-          const b = pos(pts[i]);
-          const alpha = (i / pts.length) * 0.45;
-          ctx.strokeStyle = hexAlpha(col, alpha);
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.moveTo(a[0], a[1]);
-          ctx.lineTo(b[0], b[1]);
-          ctx.stroke();
+      if (showTrails) {
+        for (const v of frame?.tracks ?? []) {
+          const pts = trails.current.get(v.track_id);
+          if (!pts || pts.length < 2) continue;
+          const col = colors[v.cls];
+          for (let i = 1; i < pts.length; i++) {
+            const a = pos(pts[i - 1]);
+            const b = pos(pts[i]);
+            const alpha = (i / pts.length) * 0.38;
+            ctx.strokeStyle = hexAlpha(col, alpha);
+            ctx.lineWidth = 1.35;
+            ctx.beginPath();
+            ctx.moveTo(a[0], a[1]);
+            ctx.lineTo(b[0], b[1]);
+            ctx.stroke();
+          }
         }
       }
 
       // 6. Oriented vehicle silhouettes (largest first so bikes/pedestrians stay visible on top)
-      const visScale = config.scale_verified ? 1 : 0.62;
+      hits.current = [];
+      const visScale = config.scale_verified ? 1 : 0.42;
       const ordered = [...(frame?.tracks ?? [])].sort(
         (a, b) =>
           b.footprint_l_m * b.footprint_w_m - a.footprint_l_m * a.footprint_w_m,
@@ -265,13 +472,13 @@ export function BevRadar({
         ctx.translate(x, y);
         ctx.rotate((-v.heading_deg * Math.PI) / 180);
         if (v.cls === "person") {
-          const r = Math.max(4, (v.footprint_l_m * k * 0.85) / 2);
+          const r = Math.max(3.8, (v.footprint_l_m * k * 0.8) / 2);
           ctx.beginPath();
           ctx.arc(0, 0, r, 0, Math.PI * 2);
           ctx.fillStyle = hexAlpha(col, 0.36);
           ctx.fill();
           ctx.strokeStyle = col;
-          ctx.lineWidth = 1.5;
+          ctx.lineWidth = 1.4;
           ctx.stroke();
         } else {
           const len = Math.max(10, v.footprint_l_m * visScale * k);
@@ -284,7 +491,7 @@ export function BevRadar({
           ctx.fillStyle = hexAlpha(col, 0.2);
           ctx.fill();
           ctx.strokeStyle = col;
-          ctx.lineWidth = 1.5;
+          ctx.lineWidth = 1.45;
           ctx.stroke();
           if (v.speed_mps >= 0.4) {
             if (len >= 16) {
@@ -301,28 +508,32 @@ export function BevRadar({
           }
         }
         ctx.restore();
-        // Matching #ID label for 1-to-1 verification with CCTV overlay
-        ctx.fillStyle = "rgba(244, 245, 247, 0.72)";
-        ctx.font = "500 9px IBM Plex Mono, monospace";
-        ctx.textAlign = "left";
-        ctx.fillText(`#${v.track_id}`, x + 7, y - 5);
+        if (showIds) {
+          ctx.fillStyle = "rgba(244, 245, 247, 0.72)";
+          ctx.font = "500 9px IBM Plex Mono, monospace";
+          ctx.textAlign = "left";
+          ctx.fillText(`#${v.track_id}`, x + 7, y - 5);
+        }
+        hits.current.push({
+          x,
+          y,
+          text: `${v.cls.replace("_", " ")} #${v.track_id}${config.scale_verified ? ` · ${v.speed_mps.toFixed(1)} m/s` : ""}`,
+        });
       }
 
-      // 7. Promoted PET conflict crosshairs with inline PET tag on latest 3
-      hits.current = [];
-      const recent = frame?.pet_events?.slice(-12) ?? [];
-      recent.forEach((e, idx) => {
+      // 7. Latest 3 active PET conflict crosshairs (full 12 remain clickable in Conflict list)
+      const recent = frame?.pet_events?.slice(-3) ?? [];
+      recent.forEach((e) => {
         const [x, y] = pos([e.x_m, e.y_m]),
           pulse = window.matchMedia("(prefers-reduced-motion: reduce)").matches
             ? 0
             : (now % 1300) / 1300;
         const ringColor = e.pet_sec < 0.9 ? "#ef4444" : "#f59e0b";
-        const isFresh = idx >= recent.length - 3;
 
-        ctx.strokeStyle = hexAlpha(ringColor, isFresh ? 0.9 : 0.45);
-        ctx.lineWidth = isFresh ? 1.5 : 1.1;
+        ctx.strokeStyle = hexAlpha(ringColor, 0.9);
+        ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.arc(x, y, isFresh ? 5 + pulse * 6 : 5, 0, 2 * Math.PI);
+        ctx.arc(x, y, 5 + pulse * 6, 0, 2 * Math.PI);
         ctx.stroke();
 
         ctx.fillStyle = ringColor;
@@ -330,23 +541,21 @@ export function BevRadar({
         ctx.arc(x, y, 2, 0, 2 * Math.PI);
         ctx.fill();
 
-        if (isFresh) {
-          const tag = `${e.pet_sec.toFixed(1)}s`;
-          ctx.font = "600 9.5px IBM Plex Mono, monospace";
-          const tw = ctx.measureText(tag).width + 8;
-          ctx.fillStyle = "rgba(8, 9, 12, 0.86)";
-          ctx.beginPath();
-          ctx.roundRect(x + 8, y - 8, tw, 15, 3);
-          ctx.fill();
-          ctx.strokeStyle = hexAlpha(ringColor, 0.65);
-          ctx.lineWidth = 1;
-          ctx.stroke();
-          ctx.fillStyle = ringColor;
-          ctx.textAlign = "left";
-          ctx.fillText(tag, x + 12, y + 2.5);
-        }
+        const tag = `${e.pet_sec.toFixed(1)}s`;
+        ctx.font = "600 9.5px IBM Plex Mono, monospace";
+        const tw = ctx.measureText(tag).width + 8;
+        ctx.fillStyle = "rgba(8, 9, 12, 0.88)";
+        ctx.beginPath();
+        ctx.roundRect(x + 8, y - 8, tw, 15, 3);
+        ctx.fill();
+        ctx.strokeStyle = hexAlpha(ringColor, 0.65);
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = ringColor;
+        ctx.textAlign = "left";
+        ctx.fillText(tag, x + 12, y + 2.5);
 
-        hits.current.push({
+        hits.current.unshift({
           x,
           y,
           text:
@@ -397,7 +606,7 @@ export function BevRadar({
       observer.disconnect();
       cancelAnimationFrame(id);
     };
-  }, [frame, config]);
+  }, [frame, config, advice, showLanes, showTrails, showIds]);
 
   return (
     <div className="bev">

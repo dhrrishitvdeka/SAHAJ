@@ -37,21 +37,18 @@ export function Stage2Fairness() {
     f = event?.telemetry;
   const base = "/api/engine2/dispute/" + event?.event_id;
   const points = data?.waveform ?? [],
-    last = points.at(-1)?.t ?? 0,
-    first = Math.max(0, last - 4);
-  const visible = points.filter((p) => p.t >= first);
+    last = points.at(-1)?.t ?? data?.timestamp ?? 0,
+    first = last - 4;
+  const visible = points.filter((p) => p.t >= first && p.t <= last);
   const peakPoint = visible.reduce<(typeof visible)[number] | null>(
     (best, p) => (!best || p.g > best.g ? p : best),
     null,
   );
   const peak = peakPoint?.g ?? 0;
   const current = data?.decel_g_equiv ?? 0;
-  const yMax =
-    peak >= 0.35
-      ? Math.ceil(Math.max(0.5, peak * 1.15) * 10) / 10
-      : peak >= 0.08
-        ? 0.45
-        : Math.max(0.06, Math.ceil(peak * 1.45 * 50) / 50);
+  // Fixed 0.00-0.50 scale prevents jarring amplitude jumps as bumps enter/leave the 4s window;
+  // only expands above 0.50 if an extreme spike exceeds the ceiling.
+  const yMax = peak > 0.48 ? Math.ceil(peak * 1.15 * 10) / 10 : 0.5;
   const padL = 40,
     padR = 428,
     padT = 18,
@@ -200,44 +197,22 @@ export function Stage2Fairness() {
                 </g>
               );
             })}
-            {yMax <= 0.15 && (
-              <g>
-                <line
-                  x1={padL}
-                  x2={padR}
-                  y1={y(0.02)}
-                  y2={y(0.02)}
-                  stroke="rgba(34, 197, 94, 0.42)"
-                  strokeDasharray="3 3"
-                />
-                <text
-                  x={padR - 2}
-                  y={y(0.02) - 4}
-                  textAnchor="end"
-                  fill="rgba(74, 222, 128, 0.8)"
-                  fontSize="8.5"
-                  fontFamily="IBM Plex Mono, monospace"
-                >
-                  0.020 evidence floor
-                </text>
-              </g>
-            )}
             <line
               x1={padL}
               x2={padR}
-              y1={yMax >= 0.4 ? y(0.4) : padT}
-              y2={yMax >= 0.4 ? y(0.4) : padT}
+              y1={y(0.4)}
+              y2={y(0.4)}
               stroke="rgba(239, 68, 68, 0.65)"
               strokeDasharray="5 4"
             />
             <text
               x={padL + 4}
-              y={(yMax >= 0.4 ? y(0.4) : padT) - 4}
+              y={y(0.4) - 4}
               fill="#fca5a5"
               fontSize="9"
               fontFamily="IBM Plex Mono, monospace"
             >
-              {yMax >= 0.4 ? "0.40 auto-trigger" : "0.40 auto-trigger ↑ (auto-zoomed)"}
+              0.40 auto-trigger
             </text>
             {areaPath && <path d={areaPath} fill="url(#wave-fill)" />}
             {tracePts.length >= 2 && (
@@ -250,7 +225,7 @@ export function Stage2Fairness() {
                 strokeLinejoin="round"
               />
             )}
-            {peakPoint && peak >= 0.005 && (
+            {peakPoint && peak >= 0.02 && (
               <g>
                 <circle
                   cx={x(peakPoint.t)}

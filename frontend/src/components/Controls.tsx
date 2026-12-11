@@ -8,6 +8,20 @@ const DEFAULT_CLIPS: Record<string, string> = {
   engine3: "clip4_junction_a.mp4",
 };
 
+const STAGE_EXCLUDED_CLIPS: Record<string, Set<string>> = {
+  engine1: new Set([
+    "clip2_defensive_brake.mp4",
+    "clip3_avoidable_risk.mp4",
+    "clip4_junction_a.mp4",
+  ]),
+  engine2: new Set(["clip1_gaze_hazards.mp4", "clip4_junction_a.mp4"]),
+  engine3: new Set([
+    "clip1_gaze_hazards.mp4",
+    "clip2_defensive_brake.mp4",
+    "clip3_avoidable_risk.mp4",
+  ]),
+};
+
 function fmtTime(sec: number | undefined) {
   const s = Math.max(0, Math.floor(sec ?? 0));
   const m = Math.floor(s / 60);
@@ -110,7 +124,12 @@ export function Controls({
               <option value="" disabled>
                 {clips.length ? "Select a clip" : "No clips available"}
               </option>
-              {clips.map((c) => (
+              {clips
+                .filter(
+                  (c) =>
+                    !STAGE_EXCLUDED_CLIPS[engine]?.has(c) || c === frame?.clip,
+                )
+                .map((c) => (
                 <option key={c} value={c}>
                   {engine === "engine2" && c === "clip2_defensive_brake.mp4"
                     ? "Defensive evasion"

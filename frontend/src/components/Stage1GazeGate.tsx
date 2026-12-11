@@ -136,7 +136,9 @@ export function Stage1GazeGate({audio}: {audio: StereoAlert}) {
       setError(errorMessage(e));
     }
   };
-  const tracks = data?.tracks ?? [],
+  const tracks = [...(data?.tracks ?? [])].sort(
+      (a, b) => (a.ttc_sec ?? 999) - (b.ttc_sec ?? 999),
+    ),
     gaze = data?.gaze;
   return (
     <>

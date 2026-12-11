@@ -90,10 +90,18 @@ class Engine1:
         self.gate.shadow = {
             k: v for k, v in self.gate.shadow.items() if now - v[0] < 1.5
         }
+        frame_h, frame_w = frame.shape[:2]
         for idx, cls, box in detections:
-            boxes[idx] = box
             x1, y1, x2, y2 = box
-            angle = azimuth((x1 + x2) / 2, frame.shape[1])
+            if (
+                cls in {"car", "truck", "bus"}
+                and (x2 - x1) >= 0.70 * frame_w
+                and y1 >= 0.65 * frame_h
+                and y2 >= 0.92 * frame_h
+            ):
+                continue
+            boxes[idx] = box
+            angle = azimuth((x1 + x2) / 2, frame_w)
             expanding = flow_expands(self.previous, gray, self.boxes.get(idx))
             if idx not in self.scales:
                 self.scales[idx] = ScaleTTC()
