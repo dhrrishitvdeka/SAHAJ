@@ -106,6 +106,8 @@ def test_last_viewer_pauses_only_its_channel():
         a.source.control.assert_not_called()
         a.viewer(-1)
         a.source.control.assert_called_once_with(False)
+        a.viewer(-1)
+        assert a.viewers == 0
         b.source.control.assert_not_called()
     finally:
         s.close()

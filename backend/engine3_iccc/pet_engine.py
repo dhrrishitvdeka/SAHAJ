@@ -42,6 +42,21 @@ def cell_crossings(start, end):
         yield fraction, tuple(cell)
 
 
+def _rider_bbox_match(a, b):
+    p, m = (a, b) if a["cls"] == "person" else (b, a)
+    pb, mb = p.get("bbox"), m.get("bbox")
+    if pb is None or mb is None:
+        return False
+    px1, py1, px2, py2 = pb
+    mx1, my1, mx2, my2 = mb
+    pw, mw = max(1.0, px2 - px1), max(1.0, mx2 - mx1)
+    mh = max(1.0, my2 - my1)
+    x_ov = min(px2, mx2) - max(px1, mx1)
+    if x_ov / min(pw, mw) < 0.45:
+        return False
+    return py1 <= my1 + 0.45 * mh and my1 - 0.1 * mh <= py2 <= my2 + 0.15 * mh
+
+
 class PETEngine:
     def __init__(self):
         self.active = {}
@@ -107,12 +122,21 @@ class PETEngine:
             if "person" not in classes or classes.isdisjoint({"motorcycle", "bicycle"}):
                 continue
             va, vb = a.get("speed_mps", 0), b.get("speed_mps", 0)
-            if (
+            metric_match = (
                 vb > 0
                 and 0.6 <= va / vb <= 1.6
                 and hypot(a["x_m"] - b["x_m"], a["y_m"] - b["y_m"]) < 1.3
                 and angle_diff(a["heading_deg"], b["heading_deg"]) <= 25
-            ):
+            )
+            rider_box_match = (
+                _rider_bbox_match(a, b)
+                and max(va, vb) > 0.3
+                and (
+                    not (a.get("heading_known") and b.get("heading_known"))
+                    or angle_diff(a["heading_deg"], b["heading_deg"]) <= 45
+                )
+            )
+            if metric_match or rider_box_match:
                 pair = tuple(sorted((a["track_id"], b["track_id"])))
                 prev_cnt = self.associated.get(pair, (0, t))[0]
                 associated[pair] = (prev_cnt + 1, t)

@@ -97,8 +97,14 @@ export class StereoAlert {
       }
     };
     const cancel = () => {
-      tones.forEach((tone) => tone.stop());
-      voice.stop();
+      tones.forEach((tone) => {
+        try {
+          tone.stop();
+        } catch {}
+      });
+      try {
+        voice.stop();
+      } catch {}
       cleanup();
     };
     voice.onended = cleanup;

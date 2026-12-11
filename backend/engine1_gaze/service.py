@@ -24,6 +24,7 @@ class Engine1:
         self.previous = None
         self.boxes = {}
         self.scales = {}
+        self.last_seen = {}
         self.gate = CausalGate()
         if self.tracker:
             self.tracker.reset()
@@ -101,6 +102,7 @@ class Engine1:
             ):
                 continue
             boxes[idx] = box
+            self.last_seen[idx] = t
             angle = azimuth((x1 + x2) / 2, frame_w)
             expanding = flow_expands(self.previous, gray, self.boxes.get(idx))
             if idx not in self.scales:
@@ -135,9 +137,13 @@ class Engine1:
                 display, badge, (int(x1), max(17, int(y1) - 5)), 0, 0.48, color, 2
             )
         self.previous, self.boxes = gray, boxes
-        for idx in self.scales.keys() - boxes.keys():
-            del self.scales[idx]
-            self.gate.close(idx)
+        for idx in list(self.scales):
+            if idx not in boxes and (
+                t - self.last_seen.get(idx, t) > 0.25 or t < self.last_seen.get(idx, t)
+            ):
+                del self.scales[idx]
+                self.last_seen.pop(idx, None)
+                self.gate.close(idx)
         return display, {
             "timestamp": t,
             "tracks": tracks,

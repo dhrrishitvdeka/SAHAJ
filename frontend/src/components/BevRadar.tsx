@@ -75,8 +75,13 @@ export function useSignalAdvisory(frame: Engine3Frame | null): DirectionAdvice[]
       return st.lastAdvice;
     }
 
-    // Reset controller on clip change or any seek/loop jump (backward OR forward > 1.5s)
-    if (clip !== st.clip || st.lastTs < 0 || Math.abs(nowTs - st.lastTs) > 1.5) {
+    // Reset controller on clip change, any backward seek/loop, or forward jump > 1.5s
+    if (
+      clip !== st.clip ||
+      st.lastTs < 0 ||
+      nowTs < st.lastTs ||
+      nowTs - st.lastTs > 1.5
+    ) {
       st.clip = clip;
       st.lastTs = nowTs;
       st.emaPressure = [a.pressure, b.pressure];
@@ -97,15 +102,17 @@ export function useSignalAdvisory(frame: Engine3Frame | null): DirectionAdvice[]
       st.emaDown[0] = alpha * a.downstream_occ + (1 - alpha) * st.emaDown[0];
       st.emaDown[1] = alpha * b.downstream_occ + (1 - alpha) * st.emaDown[1];
 
-      // Schmitt-trigger spillback detection: >=0.75 sustained 1.2s to latch, <0.58 to clear
+      // True Schmitt-trigger spillback: requires continuous >=0.75 for 1.2s to latch, <0.58 to clear
       for (const i of [0, 1] as const) {
         const p = i === 0 ? a : b;
         if (p.spillback_active || st.emaDown[i] >= 0.75) {
           if (st.spillSince[i] === null) st.spillSince[i] = nowTs;
           if (nowTs - st.spillSince[i]! >= 1.2) st.spillLatched[i] = true;
-        } else if (st.emaDown[i] < 0.58) {
+        } else {
           st.spillSince[i] = null;
-          st.spillLatched[i] = false;
+          if (st.emaDown[i] < 0.58) {
+            st.spillLatched[i] = false;
+          }
         }
       }
 
@@ -137,19 +144,27 @@ export function useSignalAdvisory(frame: Engine3Frame | null): DirectionAdvice[]
     const m1 = phaseMeta(b, 1);
     const rem = Math.max(1, Math.ceil(st.duration - Math.max(0, nowTs - st.startedAt)));
 
+    const rawSpill: [boolean, boolean] = [a.spillback_active, b.spillback_active];
+    const holdReason = (idx: 0 | 1) =>
+      rawSpill[idx] ? "Exit congested" : "Exit clearing · hold latch";
     const next: DirectionAdvice[] =
       st.spillLatched[0] && st.spillLatched[1]
         ? [
-            { ...m0, action: "HOLD", seconds: rem, reason: "Exit congested" },
-            { ...m1, action: "HOLD", seconds: rem, reason: "Exit congested" },
+            { ...m0, action: "HOLD", seconds: rem, reason: holdReason(0) },
+            { ...m1, action: "HOLD", seconds: rem, reason: holdReason(1) },
           ]
-        : [0, 1].map((idx) => {
+        : ([0, 1] as const).map((idx) => {
             const m = idx === 0 ? m0 : m1;
             if (idx === st.activeIdx) {
-              return { ...m, action: "GO", seconds: rem, reason: "Clear to move" };
+              return {
+                ...m,
+                action: "GO",
+                seconds: rem,
+                reason: rawSpill[idx] ? "Exit filling · verifying" : "Clear to move",
+              };
             }
             if (st.spillLatched[idx]) {
-              return { ...m, action: "HOLD", seconds: rem, reason: "Exit congested" };
+              return { ...m, action: "HOLD", seconds: rem, reason: holdReason(idx) };
             }
             return { ...m, action: "WAIT", seconds: rem, reason: "Next phase" };
           });
@@ -230,25 +245,51 @@ export function BevRadar({
     }
   }, [frame]);
 
+  const renderRef = useRef({
+    frame,
+    config,
+    advice,
+    showLanes,
+    showTrails,
+    showIds,
+  });
+  const scheduleRef = useRef<(() => void) | null>(null);
+
   useEffect(() => {
     const canvas = ref.current!,
       ctx = canvas.getContext("2d")!;
-    const bounds = [
-      ...config.ground_points,
-      ...Object.values(config.approaches).flat(),
-      ...Object.values(config.exits).flat(),
-    ];
-    const xs = bounds.map((p) => p[0]),
-      ys = bounds.map((p) => p[1]);
-    const minX = Math.min(...xs) - 3,
-      maxX = Math.max(...xs) + 4,
-      minY = Math.min(...ys) - 5,
-      maxY = Math.max(...ys) + 3;
+    const reducedMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    let size = canvas.getBoundingClientRect();
     let id = 0;
 
     function draw(now: number) {
-      const { width: w, height: h } = canvas.getBoundingClientRect(),
-        dpi = window.devicePixelRatio || 1;
+      const {
+        frame: curFrame,
+        config: curConfig,
+        advice: curAdvice,
+        showLanes: lanesOn,
+        showTrails: trailsOn,
+        showIds: idsOn,
+      } = renderRef.current;
+      const w = size.width,
+        h = size.height;
+      if (w <= 0 || h <= 0) return;
+
+      const bounds = [
+        ...curConfig.ground_points,
+        ...Object.values(curConfig.approaches).flat(),
+        ...Object.values(curConfig.exits).flat(),
+      ];
+      const xs = bounds.map((p) => p[0]),
+        ys = bounds.map((p) => p[1]);
+      const minX = Math.min(...xs) - 3,
+        maxX = Math.max(...xs) + 4,
+        minY = Math.min(...ys) - 5,
+        maxY = Math.max(...ys) + 3;
+
+      const dpi = window.devicePixelRatio || 1;
       if (
         canvas.width !== Math.round(w * dpi) ||
         canvas.height !== Math.round(h * dpi)
@@ -313,8 +354,8 @@ export function BevRadar({
       }
 
       // 2. Calibrated junction road surface (ground_points box)
-      if (config.ground_points.length === 4) {
-        tracePoly(config.ground_points);
+      if (curConfig.ground_points.length === 4) {
+        tracePoly(curConfig.ground_points);
         ctx.closePath();
         ctx.fillStyle = "rgba(255, 255, 255, 0.025)";
         ctx.fill();
@@ -325,7 +366,7 @@ export function BevRadar({
         ctx.setLineDash([]);
         // Corner registration crosshairs
         ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
-        for (const gp of config.ground_points) {
+        for (const gp of curConfig.ground_points) {
           const [cx, cy] = pos(gp);
           ctx.beginPath();
           ctx.moveTo(cx - 4, cy);
@@ -337,17 +378,17 @@ export function BevRadar({
       }
 
       // 3. Approach (IN) & Exit (OUT) zones tinted by latched signal timing advisory
-      const adviceByKey = new Map(advice.map((item) => [item.key, item]));
+      const adviceByKey = new Map(curAdvice.map((item) => [item.key, item]));
       for (const [zones, kind, stroke, fill, textCol] of [
         [
-          config.approaches,
+          curConfig.approaches,
           "IN",
           "rgba(96, 165, 250, 0.28)",
           "rgba(96, 165, 250, 0.04)",
           "rgba(147, 197, 253, 0.65)",
         ],
         [
-          config.exits,
+          curConfig.exits,
           "OUT",
           "rgba(167, 139, 250, 0.22)",
           "rgba(167, 139, 250, 0.03)",
@@ -398,8 +439,8 @@ export function BevRadar({
       }
 
       // 4. Top 3 cleanest directional virtual lanes (decluttered)
-      if (showLanes) {
-        const topLanes = [...(frame?.lanes ?? [])]
+      if (lanesOn) {
+        const topLanes = [...(curFrame?.lanes ?? [])]
           .filter((l) => l.points.length >= 2)
           .sort((a, b) => laneLength(b.points) - laneLength(a.points))
           .slice(0, 3);
@@ -439,8 +480,8 @@ export function BevRadar({
       }
 
       // 5. Fading motion trails behind active tracks
-      if (showTrails) {
-        for (const v of frame?.tracks ?? []) {
+      if (trailsOn) {
+        for (const v of curFrame?.tracks ?? []) {
           const pts = trails.current.get(v.track_id);
           if (!pts || pts.length < 2) continue;
           const col = colors[v.cls];
@@ -460,8 +501,8 @@ export function BevRadar({
 
       // 6. Oriented vehicle silhouettes (largest first so bikes/pedestrians stay visible on top)
       hits.current = [];
-      const visScale = config.scale_verified ? 1 : 0.42;
-      const ordered = [...(frame?.tracks ?? [])].sort(
+      const visScale = curConfig.scale_verified ? 1 : 0.42;
+      const ordered = [...(curFrame?.tracks ?? [])].sort(
         (a, b) =>
           b.footprint_l_m * b.footprint_w_m - a.footprint_l_m * a.footprint_w_m,
       );
@@ -508,7 +549,7 @@ export function BevRadar({
           }
         }
         ctx.restore();
-        if (showIds) {
+        if (idsOn) {
           ctx.fillStyle = "rgba(244, 245, 247, 0.72)";
           ctx.font = "500 9px IBM Plex Mono, monospace";
           ctx.textAlign = "left";
@@ -517,17 +558,15 @@ export function BevRadar({
         hits.current.push({
           x,
           y,
-          text: `${v.cls.replace("_", " ")} #${v.track_id}${config.scale_verified ? ` · ${v.speed_mps.toFixed(1)} m/s` : ""}`,
+          text: `${v.cls.replace("_", " ")} #${v.track_id}${curConfig.scale_verified ? ` · ${v.speed_mps.toFixed(1)} m/s` : ""}`,
         });
       }
 
       // 7. Latest 3 active PET conflict crosshairs (full 12 remain clickable in Conflict list)
-      const recent = frame?.pet_events?.slice(-3) ?? [];
+      const recent = curFrame?.pet_events?.slice(-3) ?? [];
+      const pulse = reducedMotion ? 0 : (now % 1300) / 1300;
       recent.forEach((e) => {
-        const [x, y] = pos([e.x_m, e.y_m]),
-          pulse = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-            ? 0
-            : (now % 1300) / 1300;
+        const [x, y] = pos([e.x_m, e.y_m]);
         const ringColor = e.pet_sec < 0.9 ? "#ef4444" : "#f59e0b";
 
         ctx.strokeStyle = hexAlpha(ringColor, 0.9);
@@ -593,19 +632,41 @@ export function BevRadar({
       ctx.fillStyle = "rgba(245, 158, 11, 0.88)";
       ctx.fillText("◎ PET < 1.5s", w - 14, by + 1);
 
-      if (recent.length) id = requestAnimationFrame(draw);
+      if (recent.length && !reducedMotion) id = requestAnimationFrame(draw);
     }
 
-    const observer = new ResizeObserver(() => {
+    const schedule = () => {
       cancelAnimationFrame(id);
       draw(performance.now());
+    };
+    scheduleRef.current = schedule;
+
+    const observer = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      size = rect
+        ? ({ width: rect.width, height: rect.height } as DOMRect)
+        : canvas.getBoundingClientRect();
+      schedule();
     });
     observer.observe(canvas);
-    draw(performance.now());
+    schedule();
     return () => {
+      scheduleRef.current = null;
       observer.disconnect();
       cancelAnimationFrame(id);
     };
+  }, []);
+
+  useEffect(() => {
+    renderRef.current = {
+      frame,
+      config,
+      advice,
+      showLanes,
+      showTrails,
+      showIds,
+    };
+    scheduleRef.current?.();
   }, [frame, config, advice, showLanes, showTrails, showIds]);
 
   return (

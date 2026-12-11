@@ -110,7 +110,9 @@ export function Stage1GazeGate({audio}: {audio: StereoAlert}) {
     "/ws/engine1",
     (frame) => {
       for (const cmd of [...(frame.audio_cmd ?? [])].sort(
-        (a, b) => Number(b.urgent) - Number(a.urgent),
+        (a, b) =>
+          Number(b.urgent) - Number(a.urgent) ||
+          (a.ttc_sec ?? 999) - (b.ttc_sec ?? 999),
       )) {
         if (cmd.event_id <= last.current) continue;
         if (enabled && audio.play(cmd)) setPan(cmd.pan);

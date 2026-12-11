@@ -152,3 +152,58 @@ def test_rider_association_requires_motion_and_proximity(matched_speed, expected
         ]
         events.extend(p.update(tracks, i * 0.1))
     assert len(events) == expected
+
+
+def test_rider_bbox_overlap_suppresses_self_collision():
+    p = PETEngine()
+    events = []
+    for i in range(18):
+        x = -0.7 + i * 0.2
+        px = 100 + i * 10
+        tracks = [
+            agent(1, x, 0, "motorcycle")
+            | {"speed_mps": 2.0, "bbox": (px, 220, px + 60, 290)},
+            # Ground projection offset 1.8m (> 1.3m metric gate) from elevated footpegs
+            agent(2, x - 1.8, 0, "person")
+            | {"speed_mps": 1.6, "bbox": (px + 10, 180, px + 48, 275)},
+        ]
+        events.extend(p.update(tracks, i * 0.1))
+    assert events == []
+
+
+def test_engine3_heading_30fps_window_and_roi_union(tmp_path):
+    from backend.engine3_iccc.service import Engine3
+
+    corners = [[0, 0], [10, 0], [10, 10], [0, 10]]
+    config = {
+        "image_size": [100, 100],
+        "image_points": [[0, 0], [100, 0], [100, 100], [0, 100]],
+        "ground_points": corners,
+        "approaches": {"far_north": [[2, 10], [8, 10], [8, 16], [2, 16]]},
+        "exits": {},
+        "phases": [],
+    }
+    engine = Engine3(tmp_path, config, lambda ev: None)
+    assert engine.roi_bounds == (-2.5, 14.0, -4.5, 16.0)
+
+    # Slow vehicle moving 1.5 m/s along +y at 30 fps (0.05m/frame; 0.2m in 5 frames < 0.5m)
+    seq = []
+    for i in range(15):
+        y_px = 10.0 + i * 0.5  # 0.05 m/frame
+        seq.append([(1, "car", (45.0, y_px - 4.0, 55.0, y_px))])
+    seq.append([])  # 1-frame occlusion drop
+    seq.append([(1, "car", (45.0, 14.0, 55.0, 18.0))])
+
+    class Stub:
+        def detect(self, frame):
+            return seq.pop(0)
+
+    engine.tracker = Stub()
+    frame = np.zeros((100, 100, 3), dtype=np.uint8)
+    try:
+        for i in range(17):
+            _, data = engine.frame(frame, i / 30.0)
+        assert 1 in engine.headings
+        assert data["tracks"][0]["heading_deg"] == pytest.approx(90.0, abs=1.0)
+    finally:
+        engine.close()

@@ -1,7 +1,7 @@
 import asyncio
 import json
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from threading import RLock
 from time import monotonic
@@ -49,10 +49,19 @@ def _load_dotenv(path: Path) -> None:
             os.environ.setdefault(k, v)
 
 
+_MANIFEST_CACHE: dict[Path, tuple[int, int, dict[str, float]]] = {}
+
+
 def _load_manifest_presets(clips_dir: Path) -> dict[str, float]:
     manifest = clips_dir / "MANIFEST.json"
-    if not manifest.is_file():
+    try:
+        st = manifest.stat()
+    except OSError:
+        _MANIFEST_CACHE.pop(manifest, None)
         return {}
+    cached = _MANIFEST_CACHE.get(manifest)
+    if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+        return cached[2]
     try:
         data = json.loads(manifest.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -69,6 +78,7 @@ def _load_manifest_presets(clips_dir: Path) -> dict[str, float]:
             if isinstance(ts, (int, float)):
                 presets[name] = float(ts)
                 break
+    _MANIFEST_CACHE[manifest] = (st.st_mtime_ns, st.st_size, presets)
     return presets
 
 
@@ -252,8 +262,12 @@ def brake(request: Request, body: TriggerRequest | None = None):
     channel = s.channels["engine2"]
     with channel.lock:
         ts = body.timestamp if body else None
-        if ts is not None and (not channel.source or ts >= channel.source.duration):
-            raise HTTPException(422, "Timestamp outside the selected clip")
+        if ts is not None:
+            if not channel.source:
+                raise HTTPException(422, "Timestamp outside the selected clip")
+            dur = channel.source.duration
+            if dur > 0 and ts >= dur:
+                raise HTTPException(422, "Timestamp outside the selected clip")
         try:
             return {"event_id": s.fairness.start(ts)}
         except ValueError as exc:
@@ -273,7 +287,10 @@ def evidence(
         except (OSError, ValueError, KeyError):
             return {"valid": False, "receipt_sha256": None}
     ext, mime = (".mp4", "video/mp4") if asset == "clip" else (".jpg", "image/jpeg")
-    return FileResponse(locker.root / (event_id.hex + ext), media_type=mime)
+    asset_path = locker.root / (event_id.hex + ext)
+    if not asset_path.is_file():
+        raise HTTPException(404, "Evidence asset unavailable")
+    return FileResponse(asset_path, media_type=mime)
 
 
 @app.get("/api/tier3/routes")
@@ -333,12 +350,16 @@ async def video(engine: EngineName, feed: str, request: Request):
     source = s.cabin if cabin else s.channels[engine]
 
     async def frames():
-        if cabin:
-            await asyncio.to_thread(s.cabin.acquire)
+        acquired_cabin = False
+        acquired_viewer = False
         channel = s.channels[engine]
-        await asyncio.to_thread(channel.viewer, 1)
         last = None
         try:
+            if cabin:
+                await asyncio.to_thread(s.cabin.acquire)
+                acquired_cabin = True
+            await asyncio.to_thread(channel.viewer, 1)
+            acquired_viewer = True
             while not await request.is_disconnected():
                 data = source.image
                 if data is not None and data is not last:
@@ -352,8 +373,9 @@ async def video(engine: EngineName, feed: str, request: Request):
                     last = data
                 await asyncio.sleep(0.02)
         finally:
-            await asyncio.shield(asyncio.to_thread(channel.viewer, -1))
-            if cabin:
+            if acquired_viewer:
+                await asyncio.shield(asyncio.to_thread(channel.viewer, -1))
+            if acquired_cabin:
                 await asyncio.shield(asyncio.to_thread(s.cabin.release))
 
     return StreamingResponse(
@@ -406,5 +428,7 @@ async def socket(ws: WebSocket, stream: str):
         pass
     finally:
         disconnect.cancel()
+        with suppress(BaseException):
+            await disconnect
         if channel:
             await asyncio.shield(asyncio.to_thread(channel.viewer, -1))
